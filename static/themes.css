@@ -69,9 +69,44 @@
   content: "";
   position: fixed;
   inset: 0;
-  background: rgba(24, 16, 28, 0.66);
+  background: rgba(24, 16, 28, var(--scrim-opacity, 0.66));
   pointer-events: none;
   z-index: -1;
+}
+
+/* Burbujas de usuario HSR exactas de tu Odysseus en Chat Estudio */
+[data-theme="sekai-eter"] .chat-bubble.is-user {
+  background: #4d247b;
+  border: 2px solid #c291dd;
+  border-radius: 34px 40px 20px 34px;
+  box-shadow: inset 0 0 0 3px #6d4195;
+  padding: 32px 24px 36px;
+  color: #fff5ff;
+}
+
+[data-theme="sekai-eter"] .chat-bubble.is-user::before,
+[data-theme="sekai-eter"] .chat-bubble.is-user::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  background-repeat: no-repeat;
+  background-size: contain;
+}
+
+[data-theme="sekai-eter"] .chat-bubble.is-user::before {
+  top: 4px;
+  left: 16px;
+  width: 60px;
+  height: 28px;
+  background-image: url("/static/assets/sekai/bubble-orb.svg");
+}
+
+[data-theme="sekai-eter"] .chat-bubble.is-user::after {
+  bottom: 4px;
+  right: 10px;
+  width: 104px;
+  height: 36px;
+  background-image: url("/static/assets/sekai/bubble-orbit.svg");
 }
 
 [data-theme="sekai-eter"] .rail {

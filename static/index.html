@@ -45,6 +45,10 @@
           <svg class="icon" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
           Docs &amp; Memoria
         </button>
+        <button class="nav-btn" data-view="chat" type="button">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          Chat Estudio
+        </button>
         <button class="nav-btn" data-view="compare" type="button">
           <svg class="icon" viewBox="0 0 24 24"><path d="M16 3h5v5"/><path d="M8 3H3v5"/><path d="M12 22v-8.3a4 4 0 0 0-1.172-2.872L3 3"/><path d="m15 9 6-6"/></svg>
           Comparador &amp; Diffs
@@ -340,6 +344,39 @@
           </div>
         </section>
 
+        <!-- View 2.8: Odysseus Studio Chat (HSR bubbles + Compare x3 + Pin to DECISIONS.md) -->
+        <section id="view-chat" class="view-panel" aria-label="Chat Estudio del proyecto">
+          <div class="chat-shell">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <label class="field" style="flex-direction:row;align-items:center;gap:8px;">
+                  <span class="field-label">Destino:</span>
+                  <select id="chatTargetSelect" class="field-select" style="width:auto;">
+                    <option value="1">UNIT-01 · Astra Prime (Arquitecto)</option>
+                    <option value="3">UNIT-03 · Silver Core (Backend)</option>
+                    <option value="4">UNIT-04 · Stelle QA</option>
+                    <option value="6" selected>UNIT-06 · Fairy Local (RTX 3050 · $0)</option>
+                    <option value="1,3,6">Comparar ×3 (Astra + Sol + Fairy Local)</option>
+                  </select>
+                </label>
+              </div>
+              <button id="clearChatBtn" class="btn btn-sm btn-ghost" type="button">Limpiar chat</button>
+            </div>
+
+            <div id="chatFeed" class="chat-feed"></div>
+
+            <div class="panel-box cream-panel" style="padding:16px;">
+              <textarea id="chatInput" class="field-textarea" rows="3" placeholder="Pregunta, debate arquitectura o compara respuestas entre unidades (Ctrl+Enter para enviar)..."></textarea>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+                <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+                  <input id="chatResumeChk" type="checkbox"> Continuar hilo previo
+                </label>
+                <button id="chatSendBtn" class="btn btn-primary" type="button">Enviar al Chat</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
         <!-- View 3: Compare Outputs & Live Git Diffs -->
         <section id="view-compare" class="view-panel" aria-label="Comparador de respuestas y diffs">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
@@ -349,8 +386,42 @@
           <div id="compareGrid" class="compare-grid"></div>
         </section>
 
-        <!-- View 4: Supervisor CLI & History -->
-        <section id="view-supervisor" class="view-panel" aria-label="Control Supervisor e historial">
+        <!-- View 4: Supervisor CLI, Theme Studio & History -->
+        <section id="view-supervisor" class="view-panel" aria-label="Control Supervisor, Estudio de Temas e historial">
+          <div class="panel-box cream-panel">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+              <h3 class="panel-title">Estudio de Temas (Personalización en Vivo + JSON)</h3>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button id="exportThemeBtn" class="btn btn-sm" type="button">Exportar JSON</button>
+                <button id="importThemeBtn" class="btn btn-sm" type="button">Importar JSON</button>
+                <button id="resetThemeBtn" class="btn btn-sm" type="button">Restablecer preset</button>
+              </div>
+            </div>
+            <div class="theme-studio-grid">
+              <label class="field">
+                <span class="field-label">Acento primario</span>
+                <input id="tsAccent" class="field-input" type="color" value="#f3a5e4" style="height:38px;padding:3px;">
+              </label>
+              <label class="field">
+                <span class="field-label">Acento secundario</span>
+                <input id="tsAccent2" class="field-input" type="color" value="#ffd3f4" style="height:38px;padding:3px;">
+              </label>
+              <label class="field">
+                <span class="field-label">Fondo lienzo</span>
+                <input id="tsBgCanvas" class="field-input" type="color" value="#201823" style="height:38px;padding:3px;">
+              </label>
+              <label class="field">
+                <span class="field-label">Radio de paneles (<span id="tsRadiusVal">22</span>px)</span>
+                <input id="tsRadius" type="range" min="4" max="28" value="22">
+              </label>
+              <label class="field">
+                <span class="field-label">Velo wallpaper (<span id="tsScrimVal">0.66</span>)</span>
+                <input id="tsScrim" type="range" min="0.25" max="0.90" step="0.02" value="0.66">
+              </label>
+              <button id="saveThemeStudioBtn" class="btn btn-primary" type="button">Guardar overrides</button>
+            </div>
+          </div>
+
           <div class="panel-box">
             <h3 class="panel-title">Comandos del Supervisor (CLI <code>eter-swarm</code>)</h3>
             <pre class="code-block">eter-swarm start                                     # Inicia el servidor en 127.0.0.1:7700

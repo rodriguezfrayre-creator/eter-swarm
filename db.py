@@ -86,6 +86,16 @@ def init_db(db_path: Path | None = None, default_cwd: str | None = None) -> None
                 started_at REAL NOT NULL,
                 finished_at REAL
             );
+            CREATE TABLE IF NOT EXISTS chat_messages (
+                id TEXT PRIMARY KEY,
+                project_id TEXT DEFAULT 'eter-swarm',
+                role TEXT NOT NULL,
+                slot_id INTEGER,
+                model TEXT DEFAULT '',
+                effort TEXT DEFAULT '',
+                content TEXT NOT NULL,
+                created_at REAL NOT NULL
+            );
             """
         )
         # Safe forward migrations
@@ -356,3 +366,43 @@ def list_pipelines(limit: int = 15, project_id: str | None = None, db_path: Path
             item["quality_gates"] = []
         out.append(item)
     return out
+
+
+def add_chat_message(msg: dict[str, Any], db_path: Path | None = None) -> dict[str, Any]:
+    rec = {
+        "id": msg["id"],
+        "project_id": msg.get("project_id", DEFAULT_PROJECT_ID),
+        "role": msg["role"],
+        "slot_id": msg.get("slot_id"),
+        "model": msg.get("model", ""),
+        "effort": msg.get("effort", ""),
+        "content": msg["content"],
+        "created_at": msg.get("created_at", time.time()),
+    }
+    with _conn(db_path) as con:
+        con.execute(
+            """
+            INSERT OR REPLACE INTO chat_messages (
+                id, project_id, role, slot_id, model, effort, content, created_at
+            ) VALUES (
+                :id, :project_id, :role, :slot_id, :model, :effort, :content, :created_at
+            )
+            """,
+            rec,
+        )
+    return rec
+
+
+def list_chat_messages(project_id: str, limit: int = 80, db_path: Path | None = None) -> list[dict[str, Any]]:
+    with _conn(db_path) as con:
+        rows = con.execute(
+            "SELECT * FROM chat_messages WHERE project_id = ? ORDER BY created_at ASC LIMIT ?",
+            (project_id, limit),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def clear_chat_messages(project_id: str, db_path: Path | None = None) -> None:
+    with _conn(db_path) as con:
+        con.execute("DELETE FROM chat_messages WHERE project_id = ?", (project_id,))
+

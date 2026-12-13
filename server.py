@@ -31,6 +31,7 @@ import db
 import docs_ops
 import git_ops
 import ollama_ops
+import preview_ops
 
 APP_DIR = Path(__file__).resolve().parent
 STATIC_DIR = APP_DIR / "static"
@@ -168,6 +169,9 @@ def load_config() -> dict[str, Any]:
                 if "active_project_id" not in data:
                     data["active_project_id"] = db.DEFAULT_PROJECT_ID
                     changed = True
+                if "custom_theme" not in data:
+                    data["custom_theme"] = {}
+                    changed = True
                 if changed:
                     save_config(data)
                 return data
@@ -175,6 +179,7 @@ def load_config() -> dict[str, Any]:
             pass
     cfg = {
         "theme": "sekai-eter",
+        "custom_theme": {},
         "active_project_id": db.DEFAULT_PROJECT_ID,
         "default_cwd": str(APP_DIR),
         "quality_gates": [],
@@ -522,6 +527,7 @@ class SwarmHub:
             s["id"]: SlotRuntime(slot_id=s["id"]) for s in self.config["slots"]
         }
         self._restore_from_db()
+        self.previews = preview_ops.PreviewManager()
         self.clients: set[WebSocket] = set()
 
     def _restore_from_db(self) -> None:
@@ -641,6 +647,8 @@ class SwarmHub:
             "recent_runs": db.get_recent_runs(25, project_id=pid),
             "kanban": db.list_kanban(project_id=pid),
             "pipelines": db.list_pipelines(15, project_id=pid),
+            "chat_messages": db.list_chat_messages(pid, 80),
+            "previews": self.previews.status_all(),
             "game_mode": ollama_ops.is_game_mode_active(),
             "codex_bin": CODEX_BIN,
             "eter_theme": read_eter_theme(),
@@ -1335,9 +1343,10 @@ hub = SwarmHub()
 async def lifespan(_app: FastAPI):
     asyncio.create_task(hub.refresh_auth())
     yield
+    hub.previews.stop_all()
 
 
-app = FastAPI(title=".eter Swarm Mission Control — Phase 2 Multi-Project", lifespan=lifespan)
+app = FastAPI(title=".eter Swarm Mission Control — Phase 3 Studio", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
@@ -1423,6 +1432,26 @@ class ProjectPatchReq(BaseModel):
 class DocWriteReq(BaseModel):
     doc_name: str = Field(..., min_length=1)
     content: str
+
+
+class ChatReq(BaseModel):
+    message: str = Field(..., min_length=1)
+    slots: list[int] = Field(default_factory=lambda: [1])
+    resume: bool = False
+    images: list[str] = Field(default_factory=list)
+
+
+class PinDecisionReq(BaseModel):
+    title: str = "Decisión de Chat"
+    content: str = Field(..., min_length=1)
+
+
+class PreviewStartReq(BaseModel):
+    command: str | None = None
+
+
+class CustomThemeReq(BaseModel):
+    overrides: dict[str, str] = Field(default_factory=dict)
 
 
 class PipelineReq(BaseModel):
@@ -1537,6 +1566,112 @@ async def api_docs_write(req: DocWriteReq) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     await hub.broadcast({"type": "state", "state": hub.snapshot()})
     return res
+
+
+@app.post("/api/theme/custom")
+async def api_custom_theme(req: CustomThemeReq) -> dict[str, Any]:
+    allowed = {"accent", "accent2", "bgCanvas", "radiusPanel", "scrimOpacity"}
+    cleaned = {k: str(v).strip() for k, v in (req.overrides or {}).items() if k in allowed and str(v).strip()}
+    hub.config["custom_theme"] = cleaned
+    save_config(hub.config)
+    await hub.broadcast({"type": "state", "state": hub.snapshot()})
+    return {"ok": True, "custom_theme": cleaned}
+
+
+@app.post("/api/chat")
+async def api_chat_send(req: ChatReq) -> dict[str, Any]:
+    proj = hub.active_project()
+    pid = proj["id"]
+    user_msg = db.add_chat_message(
+        {
+            "id": uuid.uuid4().hex[:10],
+            "project_id": pid,
+            "role": "user",
+            "slot_id": None,
+            "content": req.message.strip(),
+        }
+    )
+    await hub.broadcast({"type": "state", "state": hub.snapshot()})
+
+    launched = []
+    for sid in req.slots:
+        try:
+            r = await hub.dispatch_slot(
+                slot_id=int(sid),
+                prompt=req.message.strip(),
+                cwd=proj["cwd"],
+                use_worktree=False,
+                resume=req.resume,
+                images=req.images,
+                sandbox="read-only",
+                auto_route=True,
+            )
+            launched.append(r)
+
+            async def _capture_reply(slot_id: int, proj_id: str) -> None:
+                rt = hub.runtimes[slot_id]
+                if rt.done_event:
+                    await rt.done_event.wait()
+                text = (rt.last_message or "").strip() or f"(Estado: {rt.status})"
+                db.add_chat_message(
+                    {
+                        "id": uuid.uuid4().hex[:10],
+                        "project_id": proj_id,
+                        "role": "assistant",
+                        "slot_id": slot_id,
+                        "model": rt.active_model,
+                        "effort": rt.active_effort,
+                        "content": text,
+                    }
+                )
+                await hub.broadcast({"type": "state", "state": hub.snapshot()})
+
+            asyncio.create_task(_capture_reply(int(sid), pid))
+        except HTTPException:
+            pass
+    return {"ok": True, "user_message": user_msg, "launched": launched}
+
+
+@app.post("/api/chat/pin-decision")
+async def api_chat_pin_decision(req: PinDecisionReq) -> dict[str, Any]:
+    proj = hub.active_project()
+    docs = docs_ops.read_all_docs(proj["id"])
+    cur = (docs.get("DECISIONS.md") or "").rstrip()
+    ts = time.strftime("%Y-%m-%d %H:%M")
+    entry = f"\n\n## {ts} · {req.title.strip()}\n{req.content.strip()}\n"
+    res = docs_ops.write_doc(proj["id"], "DECISIONS.md", cur + entry)
+    await hub.broadcast({"type": "state", "state": hub.snapshot()})
+    return res
+
+
+@app.delete("/api/chat")
+async def api_chat_clear() -> dict[str, Any]:
+    proj = hub.active_project()
+    db.clear_chat_messages(proj["id"])
+    await hub.broadcast({"type": "state", "state": hub.snapshot()})
+    return {"ok": True}
+
+
+@app.post("/api/slots/{slot_id}/preview/start")
+async def api_preview_start(slot_id: int, req: PreviewStartReq | None = None) -> dict[str, Any]:
+    rt = hub.runtimes.get(slot_id)
+    if not rt:
+        raise HTTPException(status_code=404, detail="Slot no existe")
+    proj = hub.active_project()
+    target = rt.worktree_path or rt.cwd or proj["cwd"]
+    try:
+        info = hub.previews.start(slot_id, target, command=req.command if req else None)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await hub.broadcast({"type": "state", "state": hub.snapshot()})
+    return info
+
+
+@app.post("/api/slots/{slot_id}/preview/stop")
+async def api_preview_stop(slot_id: int) -> dict[str, Any]:
+    info = hub.previews.stop(slot_id)
+    await hub.broadcast({"type": "state", "state": hub.snapshot()})
+    return info
 
 
 @app.get("/api/state")

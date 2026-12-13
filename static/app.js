@@ -5,6 +5,8 @@
     view: "squad",
     focusSlotId: 1,
     focusTab: "stream", // stream | final
+    focusRightTab: "diff", // diff | preview
+    previewMobile: false,
     activeDoc: "CONTEXTO_ETER.md",
     missionMode: "broadcast",
     selectedSlots: new Set([1, 3, 4, 5]),
@@ -61,6 +63,10 @@
     projectSelect: document.getElementById("projectSelect"),
     docEditor: document.getElementById("docEditor"),
     injectContextToggle: document.getElementById("injectContextToggle"),
+    chatFeed: document.getElementById("chatFeed"),
+    chatInput: document.getElementById("chatInput"),
+    chatTargetSelect: document.getElementById("chatTargetSelect"),
+    chatResumeChk: document.getElementById("chatResumeChk"),
     compareGrid: document.getElementById("compareGrid"),
     focusSlotTabs: document.getElementById("focusSlotTabs"),
     focusSplitContainer: document.getElementById("focusSplitContainer"),
@@ -70,12 +76,13 @@
 
   const HEADINGS = {
     squad: "Escuadrón · 6 Unidades",
-    focus: "Foco Split · Agente & Workspace",
+    focus: "Foco Split · Agente, Diff & App Preview",
     mission: "Broadcast & Equipo",
     kanban: "Kanban DAG & Pipeline",
     docs: "Docs & Memoria Compartida",
+    chat: "Chat Estudio · Odysseus+",
     compare: "Comparador & Diffs en Vivo",
-    supervisor: "Control Supervisor & MCP",
+    supervisor: "Supervisor, Temas & MCP",
   };
 
   let toastTimer = null;
@@ -113,14 +120,27 @@
     return data;
   }
 
-  function applyTheme(themeName, eterTheme) {
-    document.documentElement.setAttribute("data-theme", themeName || "sekai-eter");
+  function applyTheme(themeName, eterTheme, customTheme) {
+    const root = document.documentElement;
+    root.setAttribute("data-theme", themeName || "sekai-eter");
     els.themeSelect.value = themeName || "sekai-eter";
     if (eterTheme) {
-      document.documentElement.style.setProperty("--eter-c1", eterTheme.c1 || "#c08cf2");
-      document.documentElement.style.setProperty("--eter-c2", eterTheme.c2 || "#8ea3ff");
-      document.documentElement.style.setProperty("--eter-c3", eterTheme.c3 || "#ff75ac");
+      root.style.setProperty("--eter-c1", eterTheme.c1 || "#c08cf2");
+      root.style.setProperty("--eter-c2", eterTheme.c2 || "#8ea3ff");
+      root.style.setProperty("--eter-c3", eterTheme.c3 || "#ff75ac");
     }
+    const ct = customTheme || {};
+    const map = [
+      ["accent", "--accent"],
+      ["accent2", "--accent-2"],
+      ["bgCanvas", "--bg-canvas"],
+      ["radiusPanel", "--radius-panel"],
+      ["scrimOpacity", "--scrim-opacity"],
+    ];
+    map.forEach(([k, cssVar]) => {
+      if (ct[k]) root.style.setProperty(cssVar, k === "radiusPanel" ? `${ct[k]}px` : ct[k]);
+      else root.style.removeProperty(cssVar);
+    });
   }
 
   function statusLabel(st) {
@@ -818,26 +838,59 @@
       <div class="focus-pane">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
           <div>
-            <h3 class="panel-title">Workspace &amp; Diff</h3>
+            <h3 class="panel-title">Workspace &amp; Preview</h3>
             <div class="mono-num" style="font-size:11px;color:var(--text-muted);margin-top:2px;">
               ${escapeHtml(rt.cwd || state.data.config?.default_cwd || "")}${d.branch ? ` · ${escapeHtml(d.branch)}` : ""}${d.commits ? ` · +${d.commits} commit(s)` : ""}
             </div>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
-            ${
-              d.apply_check && d.diff
-                ? `<span class="status-pill ${d.apply_check.can_apply ? "status-done" : "status-error"}" title="${escapeHtml(d.apply_check.detail || "")}">${d.apply_check.can_apply ? "Sin conflictos" : "Conflictos"}</span>`
-                : ""
-            }
-            <button id="focusRunGatesBtn" class="btn btn-sm btn-ghost" type="button">Correr Gates</button>
-            <button id="focusFairySumBtn" class="btn btn-sm btn-ghost" type="button" title="Resumir diff y sugerir commit usando Ollama local ($0)">Resumen $0</button>
-            ${
-              d.worktree
-                ? `<button id="focusApplyWt" class="btn btn-sm btn-primary" type="button">Aplicar al repo</button>
-                   <button id="focusCleanWt" class="btn btn-sm btn-ghost" type="button">Limpiar</button>`
-                : ""
-            }
+            <div class="mode-switch">
+              <button class="mode-btn ${state.focusRightTab === "diff" ? "is-active" : ""}" type="button" data-frtab="diff">Diff</button>
+              <button class="mode-btn ${state.focusRightTab === "preview" ? "is-active" : ""}" type="button" data-frtab="preview">App Preview</button>
+            </div>
           </div>
+        </div>
+
+        ${
+          state.focusRightTab === "preview"
+            ? (() => {
+                const pv = (state.data.previews || {})[s.id];
+                const url = pv && pv.running ? pv.url : "";
+                return `
+                  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                    <input id="focusPreviewCmd" class="field-input" style="flex:1;min-width:180px;" type="text" placeholder="Comando opcional (vacío = http.server en static/ · usa {PORT})" value="${escapeHtml(pv?.command || "")}">
+                    ${
+                      url
+                        ? `<button id="focusPreviewReload" class="btn btn-sm" type="button">Recargar</button>
+                           <button id="focusPreviewMob" class="btn btn-sm btn-ghost" type="button">${state.previewMobile ? "Desktop" : "Móvil 390px"}</button>
+                           <a class="btn btn-sm btn-ghost" href="${escapeHtml(url)}" target="_blank" rel="noopener">Abrir</a>
+                           <button id="focusPreviewStop" class="btn btn-sm btn-danger" type="button">Detener</button>`
+                        : `<button id="focusPreviewStart" class="btn btn-sm btn-primary" type="button">Iniciar Preview</button>`
+                    }
+                  </div>
+                  <div class="preview-frame-wrap">
+                    ${
+                      url
+                        ? `<iframe id="focusPreviewIframe" class="preview-iframe ${state.previewMobile ? "is-mobile" : ""}" src="${escapeHtml(url)}" title="App Preview local ${escapeHtml(s.code)}"></iframe>`
+                        : `<div style="align-self:center;color:var(--text-muted);font-size:12px;">Inicia App Preview para ver el worktree corriendo en <code>http://127.0.0.1:${8100 + s.id}</code> (origen local aislado).</div>`
+                    }
+                  </div>`;
+              })()
+            : `
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          ${
+            d.apply_check && d.diff
+              ? `<span class="status-pill ${d.apply_check.can_apply ? "status-done" : "status-error"}" title="${escapeHtml(d.apply_check.detail || "")}">${d.apply_check.can_apply ? "Sin conflictos" : "Conflictos"}</span>`
+              : ""
+          }
+          <button id="focusRunGatesBtn" class="btn btn-sm btn-ghost" type="button">Correr Gates</button>
+          <button id="focusFairySumBtn" class="btn btn-sm btn-ghost" type="button" title="Resumir diff y sugerir commit usando Ollama local ($0)">Resumen $0</button>
+          ${
+            d.worktree
+              ? `<button id="focusApplyWt" class="btn btn-sm btn-primary" type="button">Aplicar al repo</button>
+                 <button id="focusCleanWt" class="btn btn-sm btn-ghost" type="button">Limpiar</button>`
+              : ""
+          }
         </div>
 
         ${
@@ -872,7 +925,8 @@
         <div class="diff-feedback-bar">
           <input id="focusDiffFbInput" class="field-input" type="text" placeholder="Pedir corrección sobre este diff...">
           <button id="focusDiffFbBtn" class="btn btn-sm" type="button">Corregir</button>
-        </div>
+        </div>`
+        }
       </div>
     `;
 
@@ -885,6 +939,50 @@
         renderFocus();
       });
     });
+
+    els.focusSplitContainer.querySelectorAll("[data-frtab]").forEach((b) => {
+      b.addEventListener("click", () => {
+        state.focusRightTab = b.dataset.frtab;
+        renderFocus();
+      });
+    });
+
+    const pvStart = document.getElementById("focusPreviewStart");
+    if (pvStart) {
+      pvStart.addEventListener("click", async () => {
+        const cmd = document.getElementById("focusPreviewCmd").value.trim();
+        try {
+          const r = await api(`/api/slots/${s.id}/preview/start`, {
+            method: "POST",
+            body: JSON.stringify({ command: cmd || null }),
+          });
+          showToast(`Preview iniciado en ${r.url}`);
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    }
+    const pvStop = document.getElementById("focusPreviewStop");
+    if (pvStop) {
+      pvStop.addEventListener("click", async () => {
+        await api(`/api/slots/${s.id}/preview/stop`, { method: "POST" });
+        showToast("Preview detenido");
+      });
+    }
+    const pvReload = document.getElementById("focusPreviewReload");
+    if (pvReload) {
+      pvReload.addEventListener("click", () => {
+        const ifr = document.getElementById("focusPreviewIframe");
+        if (ifr) ifr.src = ifr.src;
+      });
+    }
+    const pvMob = document.getElementById("focusPreviewMob");
+    if (pvMob) {
+      pvMob.addEventListener("click", () => {
+        state.previewMobile = !state.previewMobile;
+        renderFocus();
+      });
+    }
 
     const sendBtn = document.getElementById("focusSendBtn");
     if (sendBtn) {
@@ -1016,9 +1114,51 @@
     });
   }
 
+  function renderChat() {
+    if (!state.data || !els.chatFeed) return;
+    const msgs = state.data.chat_messages || [];
+    if (!msgs.length) {
+      els.chatFeed.innerHTML = `<div style="color:var(--text-muted);text-align:center;padding:40px 12px;">Inicia una conversación del proyecto o elige <strong>Comparar ×3</strong> para contrastar a Astra, Sol y Fairy Local ($0).</div>`;
+      return;
+    }
+    els.chatFeed.innerHTML = msgs
+      .map((m) => {
+        const isUser = m.role === "user";
+        const slot = m.slot_id ? state.data.slots.find((x) => x.id === m.slot_id) : null;
+        const header = isUser
+          ? "Tú (Eter)"
+          : `${slot ? `${slot.code} · ${slot.name}` : `Slot ${m.slot_id}`} ${m.model ? `(${m.model})` : ""}`;
+        return `
+          <article class="chat-bubble ${isUser ? "is-user" : ""}">
+            <div class="chat-bubble-meta">
+              <strong style="color:${isUser ? "inherit" : "var(--accent-2)"};">${escapeHtml(header)}</strong>
+              <div style="display:flex;gap:8px;align-items:center;">
+                <span>${new Date((m.created_at || 0) * 1000).toLocaleTimeString()}</span>
+                ${!isUser ? `<button class="btn btn-sm btn-ghost" type="button" data-pin-msg="${escapeHtml(m.id)}" style="padding:2px 8px;font-size:11px;">Fijar en DECISIONS.md</button>` : ""}
+              </div>
+            </div>
+            <div class="chat-bubble-body">${escapeHtml(m.content || "")}</div>
+          </article>`;
+      })
+      .join("");
+    els.chatFeed.scrollTop = els.chatFeed.scrollHeight;
+
+    els.chatFeed.querySelectorAll("[data-pin-msg]").forEach((b) => {
+      b.addEventListener("click", async () => {
+        const msg = msgs.find((x) => x.id === b.dataset.pinMsg);
+        if (!msg) return;
+        await api("/api/chat/pin-decision", {
+          method: "POST",
+          body: JSON.stringify({ title: `Slot ${msg.slot_id || "?"} (${msg.model || "auto"})`, content: msg.content }),
+        });
+        showToast("Guardado en DECISIONS.md del proyecto");
+      });
+    });
+  }
+
   function renderAll() {
     if (!state.data) return;
-    applyTheme(state.data.config?.theme, state.data.eter_theme);
+    applyTheme(state.data.config?.theme, state.data.eter_theme, state.data.config?.custom_theme);
     renderProjectsAndDocs();
     renderTelemetry();
     renderMiniRoster();
@@ -1026,6 +1166,7 @@
     renderFocus();
     renderMissionComposer();
     renderKanban();
+    renderChat();
     renderCompare();
     renderHistory();
   }
@@ -1270,6 +1411,86 @@
       body: JSON.stringify({ inject_context: els.injectContextToggle.checked }),
     });
     showToast(els.injectContextToggle.checked ? "Memoria inyectada a las 6 unidades" : "Inyección de memoria pausada");
+  });
+
+  // Phase 3: Chat Estudio listeners
+  async function sendStudioChat() {
+    const message = els.chatInput.value.trim();
+    if (!message) return;
+    const slots = els.chatTargetSelect.value.split(",").map((n) => Number(n.trim())).filter(Boolean);
+    els.chatInput.value = "";
+    try {
+      await api("/api/chat", {
+        method: "POST",
+        body: JSON.stringify({ message, slots, resume: Boolean(els.chatResumeChk && els.chatResumeChk.checked) }),
+      });
+      showToast(`Enviado a ${slots.length > 1 ? `Comparar ×${slots.length}` : `Slot ${slots[0]}`}`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+  document.getElementById("chatSendBtn").addEventListener("click", sendStudioChat);
+  els.chatInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      sendStudioChat();
+    }
+  });
+  document.getElementById("clearChatBtn").addEventListener("click", async () => {
+    await api("/api/chat", { method: "DELETE" });
+    showToast("Chat del proyecto limpiado");
+  });
+
+  // Phase 3: Theme Studio listeners
+  const tsAccent = document.getElementById("tsAccent");
+  const tsAccent2 = document.getElementById("tsAccent2");
+  const tsBgCanvas = document.getElementById("tsBgCanvas");
+  const tsRadius = document.getElementById("tsRadius");
+  const tsScrim = document.getElementById("tsScrim");
+  function gatherStudioOverrides() {
+    return {
+      accent: tsAccent.value,
+      accent2: tsAccent2.value,
+      bgCanvas: tsBgCanvas.value,
+      radiusPanel: tsRadius.value,
+      scrimOpacity: tsScrim.value,
+    };
+  }
+  [tsAccent, tsAccent2, tsBgCanvas, tsRadius, tsScrim].forEach((inp) => {
+    inp.addEventListener("input", () => {
+      document.getElementById("tsRadiusVal").textContent = tsRadius.value;
+      document.getElementById("tsScrimVal").textContent = tsScrim.value;
+      applyTheme(state.data?.config?.theme, state.data?.eter_theme, gatherStudioOverrides());
+    });
+  });
+  document.getElementById("saveThemeStudioBtn").addEventListener("click", async () => {
+    await api("/api/theme/custom", { method: "POST", body: JSON.stringify({ overrides: gatherStudioOverrides() }) });
+    showToast("Overrides de tema guardados");
+  });
+  document.getElementById("resetThemeBtn").addEventListener("click", async () => {
+    await api("/api/theme/custom", { method: "POST", body: JSON.stringify({ overrides: {} }) });
+    showToast("Preset restaurado");
+  });
+  document.getElementById("exportThemeBtn").addEventListener("click", () => {
+    const payload = JSON.stringify(
+      { baseTheme: state.data?.config?.theme || "sekai-eter", overrides: gatherStudioOverrides() },
+      null,
+      2
+    );
+    navigator.clipboard?.writeText(payload).catch(() => {});
+    window.prompt("Tema JSON (ya copiado al portapapeles):", payload);
+  });
+  document.getElementById("importThemeBtn").addEventListener("click", async () => {
+    const raw = window.prompt("Pega el JSON de tema exportado:");
+    if (!raw) return;
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed.baseTheme) await api("/api/settings", { method: "POST", body: JSON.stringify({ theme: parsed.baseTheme }) });
+      await api("/api/theme/custom", { method: "POST", body: JSON.stringify({ overrides: parsed.overrides || {} }) });
+      showToast("Tema JSON importado");
+    } catch {
+      showToast("JSON inválido");
+    }
   });
 
   document.getElementById("launchPipeBtn").addEventListener("click", async () => {
