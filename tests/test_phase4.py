@@ -183,3 +183,46 @@ def test_custom_branding_handles_quota_and_chat_images(tmp_path: Path, monkeypat
     assert q_cloud["available"] is True
     assert q_cloud["primary_free"] == 68.0
     assert q_cloud["secondary_free"] == 85.0
+
+
+def test_fairy_pdf_library_fts5_and_local_tools(tmp_path: Path) -> None:
+    import ollama_ops
+    import pdf_ops
+
+    # 1. Local read-only agent tools (sandboxed inside cwd)
+    (tmp_path / "app.py").write_text("def greet_user(name):\n    return f'Hola {name}'\n", encoding="utf-8")
+    ls_out = ollama_ops.execute_fairy_tool("list_files", {}, str(tmp_path))
+    assert "app.py" in ls_out
+    rd_out = ollama_ops.execute_fairy_tool("read_file", {"path": "app.py", "start_line": 1, "end_line": 5}, str(tmp_path))
+    assert "1: def greet_user" in rd_out
+    gp_out = ollama_ops.execute_fairy_tool("grep_code", {"query": "greet_user"}, str(tmp_path))
+    assert "app.py:1:" in gp_out
+    # Path traversal blocked
+    esc_out = ollama_ops.execute_fairy_tool("read_file", {"path": "../../etc/passwd"}, str(tmp_path))
+    assert "no encontrado" in esc_out.lower()
+
+    # 2. Artisanal Library extraction, chunking, FTS5 search & delete
+    sample_md = tmp_path / "manual_hyprland.md"
+    sample_md.write_text(
+        "# Monitor 200Hz\nPara activar VRR en Hyprland usa `misc { vrr = 2 }` en general.lua.\n\n"
+        "# Audio\nSalida cableada Realtek configurada con EasyEffects.\n",
+        encoding="utf-8",
+    )
+    pages = pdf_ops.extract_pages(sample_md)
+    chunks = pdf_ops.chunk_pages(pages)
+    assert len(pages) == 1 and len(chunks) >= 1
+
+    dbp = tmp_path / "lib.db"
+    db.init_db(dbp, default_cwd=str(tmp_path))
+    doc = db.add_library_doc(
+        {"id": "doc-1", "name": "manual_hyprland.md", "file_path": str(sample_md), "pages": len(pages), "size_bytes": 120},
+        chunks,
+        db_path=dbp,
+    )
+    assert doc["chunks"] == len(chunks)
+    hits = db.search_library_chunks("Como activar VRR 200Hz en Hyprland", limit=3, db_path=dbp)
+    assert len(hits) >= 1 and hits[0]["doc_name"] == "manual_hyprland.md"
+    ctx = pdf_ops.format_library_context(hits)
+    assert "[manual_hyprland.md · p.1]" in ctx
+    db.delete_library_doc("doc-1", db_path=dbp)
+    assert db.list_library_docs(db_path=dbp) == []

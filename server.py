@@ -32,6 +32,7 @@ import db
 import docs_ops
 import git_ops
 import ollama_ops
+import pdf_ops
 import preview_ops
 import web_ops
 
@@ -43,6 +44,7 @@ CONFIG_ROOT = Path.home() / ".config" / "eter-swarm"
 PROFILES_DIR = CONFIG_ROOT / "profiles"
 RUNS_DIR = CONFIG_ROOT / "runs"
 UPLOADS_DIR = CONFIG_ROOT / "uploads"
+LIBRARY_DIR = CONFIG_ROOT / "library"
 CONFIG_FILE = CONFIG_ROOT / "config.json"
 ETER_THEME_FILE = Path.home() / ".config" / "eter" / "theme.json"
 GLOBAL_CODEX_MODELS = Path.home() / ".codex" / "models_cache.json"
@@ -200,7 +202,7 @@ def read_slot_quota(slot_cfg: dict[str, Any]) -> dict[str, Any]:
 
 
 def ensure_dirs() -> None:
-    for d in (CONFIG_ROOT, PROFILES_DIR, RUNS_DIR, UPLOADS_DIR, git_ops.WORKTREES_DIR):
+    for d in (CONFIG_ROOT, PROFILES_DIR, RUNS_DIR, UPLOADS_DIR, LIBRARY_DIR, git_ops.WORKTREES_DIR):
         d.mkdir(parents=True, exist_ok=True)
     for slot in DEFAULT_SLOTS:
         if slot["provider"] == "codex":
@@ -749,6 +751,7 @@ class SwarmHub:
             "pipelines": db.list_pipelines(15, project_id=pid),
             "chat_messages": db.list_chat_messages(pid, 80),
             "knowledge": db.list_knowledge_entries(40),
+            "library_docs": db.list_library_docs(),
             "supervisor_inbox": inbox,
             "antigravity_bridge": {
                 "mcp_registered": mcp_registered,
@@ -1025,13 +1028,20 @@ class SwarmHub:
                 + "\n".join(f"- `{m['expr']}` = **{m['result']}**" for m in math_hits)
             )
 
-        # 4. SmallCode / smolagents Compound Local Repo Inspector
+        # 4. SmallCode / smolagents Compound Local Repo Inspector + Artisanal PDF Library (FTS5)
         if cognitive_ops.should_inspect_repo(query_for_tools):
             await _emit_tool(f"Herramienta Repo Local: inspeccionando {eff_cwd.name}...")
             repo_ctx = await loop.run_in_executor(None, cognitive_ops.inspect_repo_context, str(eff_cwd), query_for_tools)
             if repo_ctx.get("used"):
                 extra_tools_blocks.append(repo_ctx["summary"])
                 rt.cognitive_mode += " + Repo"
+
+        lib_hits = db.search_library_chunks(query_for_tools, limit=4)
+        if lib_hits:
+            doc_names = sorted({h["doc_name"] for h in lib_hits})
+            await _emit_tool(f"Biblioteca PDF/Docs: {len(lib_hits)} pasaje(s) en {', '.join(doc_names[:2])}")
+            extra_tools_blocks.append(pdf_ops.format_library_context(lib_hits))
+            rt.cognitive_mode += " + PDF"
 
         # 5. Web Research: Deep Research (TTD-DR) vs Fast Web Lookup
         web_sources: list[dict[str, str]] = []
@@ -1083,36 +1093,28 @@ class SwarmHub:
         _, clean_user_prompt = cognitive_ops.parse_cognitive_command(prompt)
         final_prompt = clean_user_prompt or prompt
 
-        # 6. OptiLLM CoT Reflection (Draft -> Auto-Critic -> Streamed Final Polish)
-        if eff_mode == "reflect":
-            await _emit_tool("Reflexión (OptiLLM) 1/2 · Generando borrador técnico interno...")
+        # 6. Multi-turn chat memory (last 8 turns), selective native think, and safe local tools
+        raw_hist = db.list_chat_messages(project_id, 12)
+        if raw_hist and raw_hist[-1].get("role") == "user" and (raw_hist[-1].get("content") or "").strip() == query_for_tools:
+            raw_hist = raw_hist[:-1]
+        chat_history = [
+            {"role": m["role"], "content": m.get("content") or ""}
+            for m in raw_hist[-8:]
+            if m.get("role") in ("user", "assistant")
+        ]
 
-            def _draft_worker() -> str:
-                buf_d: list[str] = []
-                for p, _ in ollama_ops.stream_ollama_chat(
-                    model=model,
-                    prompt=final_prompt,
-                    system_prompt=sys_prompt + "\n\nGenera un borrador técnico conciso y estructurado.",
-                    cwd=str(eff_cwd),
-                ):
-                    if p:
-                        buf_d.append(p)
-                return "".join(buf_d).strip()
-
-            draft_text = ""
-            try:
-                draft_text = await loop.run_in_executor(None, _draft_worker)
-            except Exception:
-                draft_text = ""
-
-            if draft_text:
-                await _emit_tool("Reflexión (OptiLLM) 2/2 · Auto-Crítico verificando lógica, código y precisión...")
-                final_prompt = (
-                    f"Pregunta original del usuario:\n{final_prompt}\n\n"
-                    f"Borrador inicial:\n{draft_text[:2800]}\n\n"
-                    "Actúa ahora como Auto-Crítico riguroso: corrige cualquier imprecisión lógica, de código, "
-                    "aritmética o de contexto; elimina relleno y entrega únicamente la versión final mejorada y verificada."
-                )
+        use_think = eff_mode in ("reflect", "deep")
+        low_q = query_for_tools.lower()
+        use_tools = bool(
+            eff_cwd.is_dir()
+            and (
+                eff_mode in ("reflect", "deep")
+                or cognitive_ops.should_inspect_repo(query_for_tools)
+                or any(k in low_q for k in ("pytest", "test", "prueba", "git", "diff", "archivo", "repo", "error", "bug", "busca", "revisa", "lee "))
+            )
+        )
+        if use_tools and "Tools" not in rt.cognitive_mode:
+            rt.cognitive_mode += " + Tools"
 
         def worker() -> None:
             try:
@@ -1121,7 +1123,11 @@ class SwarmHub:
                     prompt=final_prompt,
                     system_prompt=sys_prompt,
                     cwd=str(eff_cwd),
+                    think=use_think,
                     images=images,
+                    history=chat_history,
+                    enable_tools=use_tools,
+                    on_status=_emit_tool_threadsafe,
                 ):
                     loop.call_soon_threadsafe(q.put_nowait, (piece, usage))
             except Exception as exc:
@@ -2485,6 +2491,79 @@ async def api_knowledge_delete(entry_id: str) -> dict[str, Any]:
     web_ops.sync_knowledge_markdown(db.list_knowledge_entries(80), docs_ops.KNOWLEDGE_FILE)
     await hub.broadcast({"type": "state", "state": hub.snapshot()})
     return {"ok": True}
+
+
+class LibraryUploadReq(BaseModel):
+    filename: str = Field(..., min_length=1)
+    data_url: str = Field(..., min_length=1)
+
+
+@app.get("/api/library")
+async def api_library_list() -> dict[str, Any]:
+    return {"docs": db.list_library_docs()}
+
+
+@app.post("/api/library/upload")
+async def api_library_upload(req: LibraryUploadReq) -> dict[str, Any]:
+    ensure_dirs()
+    raw_name = Path(req.filename).name
+    safe_name = re.sub(r"[^a-zA-Z0-9._ -]+", "_", raw_name).strip() or "documento.pdf"
+    ext = Path(safe_name).suffix.lower()
+    if ext != ".pdf" and ext not in pdf_ops.TEXT_EXTENSIONS:
+        raise HTTPException(status_code=400, detail=f"Formato no soportado ({ext}). Usa PDF, Markdown (.md) o TXT.")
+
+    b64_part = req.data_url.split(",", 1)[1] if "," in req.data_url else req.data_url
+    try:
+        raw_bytes = base64.b64decode(b64_part)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Contenido base64 inválido") from exc
+    if len(raw_bytes) > 25 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Archivo demasiado grande (máximo 25 MB)")
+
+    doc_id = f"doc-{uuid.uuid4().hex[:10]}"
+    dest = LIBRARY_DIR / f"{doc_id}_{safe_name}"
+    dest.write_bytes(raw_bytes)
+
+    try:
+        pages = await asyncio.get_running_loop().run_in_executor(None, pdf_ops.extract_pages, dest)
+        chunks = pdf_ops.chunk_pages(pages)
+    except Exception as exc:
+        dest.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if not chunks:
+        dest.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail="No se pudo extraer texto legible del documento (si es PDF escaneado, necesita OCR).")
+
+    rec = db.add_library_doc(
+        {
+            "id": doc_id,
+            "name": safe_name,
+            "file_path": str(dest),
+            "pages": len(pages),
+            "size_bytes": len(raw_bytes),
+        },
+        chunks,
+    )
+    await hub.broadcast({"type": "state", "state": hub.snapshot()})
+    return {"ok": True, "doc": rec}
+
+
+@app.delete("/api/library/{doc_id}")
+async def api_library_delete(doc_id: str) -> dict[str, Any]:
+    removed = db.delete_library_doc(doc_id)
+    if removed and removed.get("file_path"):
+        try:
+            Path(removed["file_path"]).unlink(missing_ok=True)
+        except OSError:
+            pass
+    await hub.broadcast({"type": "state", "state": hub.snapshot()})
+    return {"ok": True}
+
+
+@app.get("/api/library/search")
+async def api_library_search(q: str = "", limit: int = 5) -> dict[str, Any]:
+    return {"hits": db.search_library_chunks(q, limit=min(max(1, limit), 15))}
 
 
 @app.post("/api/chat/pin-decision")

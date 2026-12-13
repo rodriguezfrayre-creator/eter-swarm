@@ -7,8 +7,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/themes.css?v=4.2">
-  <link rel="stylesheet" href="/static/styles.css?v=4.2">
+  <link rel="stylesheet" href="/static/themes.css?v=4.3">
+  <link rel="stylesheet" href="/static/styles.css?v=4.3">
 </head>
 <body>
   <div class="app-shell">
@@ -473,6 +473,15 @@
                 </div>
               </div>
 
+              <div class="library-box" id="fairyLibraryBox">
+                <div class="panel-head-row">
+                  <span class="field-label">Biblioteca local (PDF · MD · TXT)</span>
+                  <input id="libraryFileInput" type="file" accept=".pdf,.md,.markdown,.txt,.rst,.py,.qml,.json" multiple hidden>
+                  <button id="libraryUploadBtn" class="btn btn-sm" type="button">+ Subir PDF</button>
+                </div>
+                <div id="libraryDocList" class="library-doc-list"></div>
+              </div>
+
               <div id="knowledgeList" class="knowledge-list"></div>
 
               <div class="fairy-brain-foot">
@@ -660,6 +669,6 @@ eter-swarm stop --all                                # Detener todas las unidade
   </dialog>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script src="/static/app.js?v=4.2"></script>
+  <script src="/static/app.js?v=4.3"></script>
 </body>
 </html>

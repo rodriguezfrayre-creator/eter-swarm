@@ -99,6 +99,10 @@
     knowledgeList: document.getElementById("knowledgeList"),
     knowledgeCountBadge: document.getElementById("knowledgeCountBadge"),
     openKnowledgeDocBtn: document.getElementById("openKnowledgeDocBtn"),
+    fairyLibraryBox: document.getElementById("fairyLibraryBox"),
+    libraryDocList: document.getElementById("libraryDocList"),
+    libraryFileInput: document.getElementById("libraryFileInput"),
+    libraryUploadBtn: document.getElementById("libraryUploadBtn"),
     brandAppName: document.getElementById("brandAppName"),
     brandAppSub: document.getElementById("brandAppSub"),
     brandUserName: document.getElementById("brandUserName"),
@@ -1355,6 +1359,33 @@
         showToast("Entrada eliminada de KNOWLEDGE.md");
       });
     });
+
+    // Render artisanal PDF / MD / TXT library docs
+    if (els.libraryDocList) {
+      const ldocs = state.data.library_docs || [];
+      if (!ldocs.length) {
+        els.libraryDocList.innerHTML = `<div class="quiet-meta">Arrastra o sube PDFs / notas para que Fairy los cite por página.</div>`;
+      } else {
+        els.libraryDocList.innerHTML = ldocs
+          .map(
+            (d) => `
+              <div class="library-doc-row">
+                <div class="library-doc-info">
+                  <span class="library-doc-name" title="${escapeHtml(d.name)}">${escapeHtml(d.name)}</span>
+                  <span class="library-doc-meta mono-num">${d.pages} pág · ${d.chunks} bloques</span>
+                </div>
+                <button class="btn btn-sm btn-ghost" type="button" data-del-lib="${escapeHtml(d.id)}" aria-label="Eliminar documento" style="padding:1px 7px;font-size:11px;">×</button>
+              </div>`
+          )
+          .join("");
+        els.libraryDocList.querySelectorAll("[data-del-lib]").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            await api(`/api/library/${btn.dataset.delLib}`, { method: "DELETE" });
+            showToast("Documento eliminado de la biblioteca");
+          });
+        });
+      }
+    }
   }
 
   function renderBranding() {
@@ -2380,6 +2411,50 @@
       }
     });
   }
+  async function uploadLibraryFiles(files) {
+    for (const f of Array.from(files || [])) {
+      try {
+        if (els.libraryUploadBtn) {
+          els.libraryUploadBtn.disabled = true;
+          els.libraryUploadBtn.textContent = "Indexando...";
+        }
+        const dataUrl = await new Promise((resolve, reject) => {
+          const r = new FileReader();
+          r.onload = () => resolve(r.result);
+          r.onerror = () => reject(new Error("No se pudo leer el archivo"));
+          r.readAsDataURL(f);
+        });
+        const res = await api("/api/library/upload", {
+          method: "POST",
+          body: JSON.stringify({ filename: f.name, data_url: dataUrl }),
+        });
+        showToast(`Indexado: ${res.doc.name} (${res.doc.pages} pág · ${res.doc.chunks} bloques)`);
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        if (els.libraryUploadBtn) {
+          els.libraryUploadBtn.disabled = false;
+          els.libraryUploadBtn.textContent = "+ Subir PDF";
+        }
+      }
+    }
+  }
+  if (els.libraryUploadBtn && els.libraryFileInput) {
+    els.libraryUploadBtn.addEventListener("click", () => els.libraryFileInput.click());
+    els.libraryFileInput.addEventListener("change", async () => {
+      await uploadLibraryFiles(els.libraryFileInput.files);
+      els.libraryFileInput.value = "";
+    });
+  }
+  if (els.fairyLibraryBox) {
+    els.fairyLibraryBox.addEventListener("dragover", (e) => e.preventDefault());
+    els.fairyLibraryBox.addEventListener("drop", async (e) => {
+      if (!e.dataTransfer?.files?.length) return;
+      e.preventDefault();
+      await uploadLibraryFiles(e.dataTransfer.files);
+    });
+  }
+
   if (els.openKnowledgeDocBtn) {
     els.openKnowledgeDocBtn.addEventListener("click", () => {
       state.activeDoc = "KNOWLEDGE.md";

@@ -121,6 +121,30 @@ def init_db(db_path: Path | None = None, default_cwd: str | None = None) -> None
                 created_at REAL NOT NULL,
                 answered_at REAL
             );
+            CREATE TABLE IF NOT EXISTS library_docs (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                file_path TEXT NOT NULL,
+                pages INTEGER DEFAULT 0,
+                chunks INTEGER DEFAULT 0,
+                size_bytes INTEGER DEFAULT 0,
+                created_at REAL NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS library_chunks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                doc_id TEXT NOT NULL,
+                doc_name TEXT NOT NULL,
+                page INTEGER DEFAULT 1,
+                chunk_index INTEGER DEFAULT 0,
+                content TEXT NOT NULL
+            );
+            CREATE VIRTUAL TABLE IF NOT EXISTS library_chunks_fts USING fts5(
+                content,
+                doc_name,
+                content='library_chunks',
+                content_rowid='id',
+                tokenize='unicode61 remove_diacritics 2'
+            );
             """
         )
         # Safe forward migrations
@@ -574,4 +598,93 @@ def resolve_supervisor_inbox(inbox_id: str, reply: str, db_path: Path | None = N
             "UPDATE supervisor_inbox SET status = 'answered', reply = ?, answered_at = ? WHERE id = ?",
             (reply, time.time(), inbox_id),
         )
+
+
+def add_library_doc(
+    doc: dict[str, Any],
+    chunks: list[dict[str, Any]],
+    db_path: Path | None = None,
+) -> dict[str, Any]:
+    rec = {
+        "id": doc["id"],
+        "name": doc["name"],
+        "file_path": doc["file_path"],
+        "pages": int(doc.get("pages") or 0),
+        "chunks": len(chunks),
+        "size_bytes": int(doc.get("size_bytes") or 0),
+        "created_at": doc.get("created_at", time.time()),
+    }
+    with _conn(db_path) as con:
+        con.execute(
+            """
+            INSERT OR REPLACE INTO library_docs (id, name, file_path, pages, chunks, size_bytes, created_at)
+            VALUES (:id, :name, :file_path, :pages, :chunks, :size_bytes, :created_at)
+            """,
+            rec,
+        )
+        # Remove old chunks if replacing
+        old_ids = [r["id"] for r in con.execute("SELECT id, content, doc_name FROM library_chunks WHERE doc_id = ?", (rec["id"],)).fetchall()]
+        if old_ids:
+            con.execute("DELETE FROM library_chunks WHERE doc_id = ?", (rec["id"],))
+            con.execute("INSERT INTO library_chunks_fts(library_chunks_fts) VALUES('rebuild')")
+        for ch in chunks:
+            cur = con.execute(
+                "INSERT INTO library_chunks (doc_id, doc_name, page, chunk_index, content) VALUES (?, ?, ?, ?, ?)",
+                (rec["id"], rec["name"], int(ch.get("page") or 1), int(ch.get("chunk_index") or 0), ch["content"]),
+            )
+            con.execute(
+                "INSERT INTO library_chunks_fts (rowid, content, doc_name) VALUES (?, ?, ?)",
+                (cur.lastrowid, ch["content"], rec["name"]),
+            )
+    return rec
+
+
+def list_library_docs(db_path: Path | None = None) -> list[dict[str, Any]]:
+    with _conn(db_path) as con:
+        rows = con.execute("SELECT * FROM library_docs ORDER BY created_at DESC").fetchall()
+    return [dict(r) for r in rows]
+
+
+def delete_library_doc(doc_id: str, db_path: Path | None = None) -> dict[str, Any] | None:
+    with _conn(db_path) as con:
+        row = con.execute("SELECT * FROM library_docs WHERE id = ?", (doc_id,)).fetchone()
+        if not row:
+            return None
+        con.execute("DELETE FROM library_docs WHERE id = ?", (doc_id,))
+        con.execute("DELETE FROM library_chunks WHERE doc_id = ?", (doc_id,))
+        con.execute("INSERT INTO library_chunks_fts(library_chunks_fts) VALUES('rebuild')")
+    return dict(row)
+
+
+def search_library_chunks(query: str, limit: int = 5, db_path: Path | None = None) -> list[dict[str, Any]]:
+    import re as _re
+
+    tokens = [t for t in _re.findall(r"[a-zA-Z0-9áéíóúñÁÉÍÓÚÑ_]{3,}", query or "") if t.lower() not in {"para", "como", "esta", "este", "esto", "sobre", "con", "del", "las", "los", "una", "unos", "que", "por", "cual", "donde", "fairy"}]
+    if not tokens:
+        return []
+    fts_query = " OR ".join(f'"{t}"' for t in tokens[:10])
+    with _conn(db_path) as con:
+        try:
+            rows = con.execute(
+                """
+                SELECT c.id, c.doc_id, c.doc_name, c.page, c.chunk_index, c.content,
+                       bm25(library_chunks_fts) AS score
+                FROM library_chunks_fts f
+                JOIN library_chunks c ON c.id = f.rowid
+                WHERE library_chunks_fts MATCH ?
+                ORDER BY score ASC
+                LIMIT ?
+                """,
+                (fts_query, limit),
+            ).fetchall()
+            return [dict(r) for r in rows]
+        except sqlite3.OperationalError:
+            # Safe LIKE fallback if FTS query syntax fails
+            like = f"%{tokens[0]}%"
+            rows = con.execute(
+                "SELECT id, doc_id, doc_name, page, chunk_index, content, 0.0 AS score FROM library_chunks WHERE content LIKE ? LIMIT ?",
+                (like, limit),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
 
