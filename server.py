@@ -1582,6 +1582,7 @@ async def api_custom_theme(req: CustomThemeReq) -> dict[str, Any]:
 async def api_chat_send(req: ChatReq) -> dict[str, Any]:
     proj = hub.active_project()
     pid = proj["id"]
+    prev_msgs = db.list_chat_messages(pid, 12)[-6:]
     user_msg = db.add_chat_message(
         {
             "id": uuid.uuid4().hex[:10],
@@ -1593,12 +1594,21 @@ async def api_chat_send(req: ChatReq) -> dict[str, Any]:
     )
     await hub.broadcast({"type": "state", "state": hub.snapshot()})
 
-    launched = []
+    # Build lightweight recent conversation context so Studio Chat feels truly conversational
+    history_lines = []
+    for m in prev_msgs:
+        who = "Usuario" if m["role"] == "user" else f"Asistente (Slot {m.get('slot_id')})"
+        history_lines.append(f"{who}: {(m.get('content') or '')[:400]}")
+    chat_prompt = req.message.strip()
+    if history_lines and not req.resume:
+        chat_prompt = "Historial reciente del chat:\n" + "\n".join(history_lines) + "\n\nMensaje actual del usuario:\n" + chat_prompt
+
+    launched, errors = [], []
     for sid in req.slots:
         try:
             r = await hub.dispatch_slot(
                 slot_id=int(sid),
-                prompt=req.message.strip(),
+                prompt=chat_prompt,
                 cwd=proj["cwd"],
                 use_worktree=False,
                 resume=req.resume,
@@ -1627,9 +1637,20 @@ async def api_chat_send(req: ChatReq) -> dict[str, Any]:
                 await hub.broadcast({"type": "state", "state": hub.snapshot()})
 
             asyncio.create_task(_capture_reply(int(sid), pid))
-        except HTTPException:
-            pass
-    return {"ok": True, "user_message": user_msg, "launched": launched}
+        except HTTPException as exc:
+            errors.append({"slot_id": sid, "error": exc.detail})
+            db.add_chat_message(
+                {
+                    "id": uuid.uuid4().hex[:10],
+                    "project_id": pid,
+                    "role": "assistant",
+                    "slot_id": int(sid),
+                    "model": "aviso",
+                    "content": f"No se pudo enviar a Slot {sid}: {exc.detail}",
+                }
+            )
+            await hub.broadcast({"type": "state", "state": hub.snapshot()})
+    return {"ok": True, "user_message": user_msg, "launched": launched, "errors": errors}
 
 
 @app.post("/api/chat/pin-decision")

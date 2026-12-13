@@ -1117,11 +1117,14 @@
   function renderChat() {
     if (!state.data || !els.chatFeed) return;
     const msgs = state.data.chat_messages || [];
-    if (!msgs.length) {
+    const runningSlots = (state.data.slots || []).filter((s) => s.runtime?.status === "running");
+
+    if (!msgs.length && !runningSlots.length) {
       els.chatFeed.innerHTML = `<div style="color:var(--text-muted);text-align:center;padding:40px 12px;">Inicia una conversación del proyecto o elige <strong>Comparar ×3</strong> para contrastar a Astra, Sol y Fairy Local ($0).</div>`;
       return;
     }
-    els.chatFeed.innerHTML = msgs
+
+    const savedHtml = msgs
       .map((m) => {
         const isUser = m.role === "user";
         const slot = m.slot_id ? state.data.slots.find((x) => x.id === m.slot_id) : null;
@@ -1141,6 +1144,26 @@
           </article>`;
       })
       .join("");
+
+    const liveHtml = runningSlots
+      .map((s) => {
+        const rt = s.runtime || {};
+        const assistantText = (rt.events || [])
+          .filter((e) => e.kind === "assistant")
+          .map((e) => e.text || "")
+          .join("");
+        return `
+          <article class="chat-bubble" data-live-chat-slot="${s.id}" style="border-style:dashed;">
+            <div class="chat-bubble-meta">
+              <strong style="color:var(--accent-2);">${escapeHtml(s.code)} · ${escapeHtml(s.name)} (${escapeHtml(rt.active_model || "auto")})</strong>
+              <span class="status-pill status-running">Respondiendo en vivo...</span>
+            </div>
+            <div class="chat-bubble-body" data-live-chat-body="${s.id}">${escapeHtml(assistantText || "Pensando...")}</div>
+          </article>`;
+      })
+      .join("");
+
+    els.chatFeed.innerHTML = savedHtml + liveHtml;
     els.chatFeed.scrollTop = els.chatFeed.scrollHeight;
 
     els.chatFeed.querySelectorAll("[data-pin-msg]").forEach((b) => {
@@ -1201,6 +1224,7 @@
           renderTelemetry();
           renderMiniRoster();
           renderSquad();
+          if (state.view === "chat") renderChat();
           if (state.view === "focus" && state.focusSlotId === msg.slot.slot_id) refreshFocusDiff();
           if (state.view === "compare") refreshDiffs();
         }
@@ -1209,6 +1233,17 @@
         if (slot) {
           slot.runtime.events = slot.runtime.events || [];
           slot.runtime.events.push(msg.event);
+          if (state.view === "chat" && msg.event.kind === "assistant") {
+            const liveBody = document.querySelector(`[data-live-chat-body="${msg.slot_id}"]`);
+            if (liveBody) {
+              const allTxt = slot.runtime.events
+                .filter((e) => e.kind === "assistant")
+                .map((e) => e.text || "")
+                .join("");
+              liveBody.textContent = allTxt || "Pensando...";
+              if (els.chatFeed) els.chatFeed.scrollTop = els.chatFeed.scrollHeight;
+            }
+          }
           const targets = [document.querySelector(`[data-console-slot="${msg.slot_id}"]`)];
           if (state.view === "focus" && state.focusSlotId === msg.slot_id && state.focusTab === "stream") {
             targets.push(document.getElementById("focusStreamBox"));
@@ -1431,7 +1466,7 @@
   }
   document.getElementById("chatSendBtn").addEventListener("click", sendStudioChat);
   els.chatInput.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+    if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       sendStudioChat();
     }

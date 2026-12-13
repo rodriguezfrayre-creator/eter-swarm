@@ -138,7 +138,14 @@ def summarize_diff_and_commit(diff_text: str, model: str | None = None) -> dict[
         return {"summary": f"No se pudo resumir en local ({exc})", "commit_message": "", "model": chosen}
 
 
-def stream_ollama_chat(model: str, prompt: str, system_prompt: str = "", cwd: str = "", num_ctx: int = 12288):
+def stream_ollama_chat(
+    model: str,
+    prompt: str,
+    system_prompt: str = "",
+    cwd: str = "",
+    num_ctx: int = 8192,
+    think: bool = False,
+):
     """Generator yielding (chunk_text, final_usage_dict_or_none) directly from Ollama /api/chat."""
     sys_msg = system_prompt or (
         "Eres UNIT-06 · Fairy Local, un agente técnico local rápido corriendo en Ollama (RTX 3050) "
@@ -149,7 +156,8 @@ def stream_ollama_chat(model: str, prompt: str, system_prompt: str = "", cwd: st
     payload = {
         "model": model,
         "stream": True,
-        "keep_alive": "3m",
+        "think": think,
+        "keep_alive": "5m",
         "options": {"num_ctx": num_ctx},
         "messages": [
             {"role": "system", "content": sys_msg},
