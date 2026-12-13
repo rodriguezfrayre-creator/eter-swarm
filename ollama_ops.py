@@ -145,14 +145,32 @@ def stream_ollama_chat(
     cwd: str = "",
     num_ctx: int = 8192,
     think: bool = False,
+    images: list[str] | None = None,
 ):
-    """Generator yielding (chunk_text, final_usage_dict_or_none) directly from Ollama /api/chat."""
+    """Generator yielding (chunk_text, final_usage_dict_or_none) directly from Ollama /api/chat (multimodal ready)."""
+    import base64
+    from pathlib import Path
+
     sys_msg = system_prompt or (
         "Eres UNIT-06 · Fairy Local, un agente técnico local rápido corriendo en Ollama (RTX 3050) "
-        "bajo el Supervisor Antigravity dentro de .eter Swarm. Responde en español, directo y preciso."
+        "bajo el Supervisor dentro de .eter Swarm. Responde en español, directo y preciso."
     )
     if cwd:
         sys_msg += f"\nDirectorio actual del proyecto: {cwd}"
+
+    user_msg: dict[str, Any] = {"role": "user", "content": prompt}
+    if images:
+        b64_imgs: list[str] = []
+        for p_str in images[:3]:
+            try:
+                p = Path(p_str)
+                if p.is_file() and p.stat().st_size <= 8 * 1024 * 1024:
+                    b64_imgs.append(base64.b64encode(p.read_bytes()).decode("ascii"))
+            except OSError:
+                continue
+        if b64_imgs:
+            user_msg["images"] = b64_imgs
+
     payload = {
         "model": model,
         "stream": True,
@@ -161,7 +179,7 @@ def stream_ollama_chat(
         "options": {"num_ctx": num_ctx},
         "messages": [
             {"role": "system", "content": sys_msg},
-            {"role": "user", "content": prompt},
+            user_msg,
         ],
     }
     req = urllib.request.Request(

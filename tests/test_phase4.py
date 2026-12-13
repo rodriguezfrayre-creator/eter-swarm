@@ -128,3 +128,58 @@ def test_parse_chat_mentions_multi_agent_debate() -> None:
     assert 2 not in server.parse_chat_mentions("@todos", slots_cfg)
     assert server.parse_chat_mentions("@hoshimi despierta", slots_cfg) == [2]
     assert server.parse_chat_mentions("Solo nota sin arroba", slots_cfg) == []
+
+
+def test_custom_branding_handles_quota_and_chat_images(tmp_path: Path, monkeypatch) -> None:
+    import server
+
+    # Custom supervisor_handle + custom slot handle routing
+    slots_cfg = [
+        {"id": 1, "name": "Orion Lead", "handle": "orion", "reserved": False},
+        {"id": 2, "name": "Hoshimi UI", "handle": "hoshimi", "reserved": True},
+        {"id": 6, "name": "Local Bot", "handle": "mi_bot", "reserved": False},
+    ]
+    branding = {"supervisor_name": "Jefe", "supervisor_handle": "jefe"}
+    assert server.parse_chat_mentions("Hey @jefe y @orion revisen @mi_bot", slots_cfg, branding=branding) == [0, 1, 6]
+
+    # DB persistence for chat_messages.images and supervisor_inbox.images
+    dbp = tmp_path / "img.db"
+    db.init_db(dbp, default_cwd=str(tmp_path))
+    m = db.add_chat_message(
+        {
+            "id": "m_img",
+            "project_id": "eter-swarm",
+            "role": "user",
+            "content": "Mira esta captura",
+            "images": ["/tmp/test_a.png", "/tmp/test_b.webp"],
+        },
+        db_path=dbp,
+    )
+    assert m["images"] == ["/tmp/test_a.png", "/tmp/test_b.webp"]
+    listed = db.list_chat_messages("eter-swarm", db_path=dbp)
+    assert listed[0]["images"] == ["/tmp/test_a.png", "/tmp/test_b.webp"]
+
+    inbox_item = db.add_supervisor_inbox(
+        {"id": "in_img", "project_id": "eter-swarm", "message": "@jefe revisa", "images": ["/tmp/test_a.png"]},
+        db_path=dbp,
+    )
+    assert inbox_item["images"] == ["/tmp/test_a.png"]
+    assert db.list_supervisor_inbox(only_pending=True, db_path=dbp)[0]["images"] == ["/tmp/test_a.png"]
+
+    # Quota reader: Ollama unlimited + Codex session JSONL parsing
+    q_local = server.read_slot_quota({"id": 6, "provider": "ollama"})
+    assert q_local["available"] is True and q_local["unlimited"] is True
+
+    fake_profiles = tmp_path / "profiles"
+    sess_dir = fake_profiles / "slot-1" / "sessions" / "2026" / "12" / "13"
+    sess_dir.mkdir(parents=True)
+    (sess_dir / "rollout.jsonl").write_text(
+        json.dumps({"payload": {"rate_limits": {"primary": {"used_percent": 32.0}, "secondary": {"used_percent": 15.0}}}}) + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(server, "PROFILES_DIR", fake_profiles)
+    server._QUOTA_CACHE.clear()
+    q_cloud = server.read_slot_quota({"id": 1, "provider": "codex"})
+    assert q_cloud["available"] is True
+    assert q_cloud["primary_free"] == 68.0
+    assert q_cloud["secondary_free"] == 85.0

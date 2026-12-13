@@ -11,6 +11,7 @@
     missionMode: "broadcast",
     selectedSlots: new Set([1, 3, 4, 5]),
     missionImages: [], // { path, name, preview }
+    chatImages: [], // { path, url, name }
     diffs: {},
   };
 
@@ -63,8 +64,15 @@
     projectSelect: document.getElementById("projectSelect"),
     docEditor: document.getElementById("docEditor"),
     injectContextToggle: document.getElementById("injectContextToggle"),
+    brandTitle: document.getElementById("brandTitle"),
+    brandSub: document.getElementById("brandSub"),
     chatFeed: document.getElementById("chatFeed"),
     chatInput: document.getElementById("chatInput"),
+    chatComposerBox: document.getElementById("chatComposerBox"),
+    chatImgStrip: document.getElementById("chatImgStrip"),
+    chatFileInput: document.getElementById("chatFileInput"),
+    chatAttachBtn: document.getElementById("chatAttachBtn"),
+    chatQuickChips: document.getElementById("chatQuickChips"),
     mentionPopup: document.getElementById("mentionPopup"),
     chatTargetSelect: document.getElementById("chatTargetSelect"),
     chatCognitiveMode: document.getElementById("chatCognitiveMode"),
@@ -78,6 +86,13 @@
     knowledgeList: document.getElementById("knowledgeList"),
     knowledgeCountBadge: document.getElementById("knowledgeCountBadge"),
     openKnowledgeDocBtn: document.getElementById("openKnowledgeDocBtn"),
+    brandAppName: document.getElementById("brandAppName"),
+    brandAppSub: document.getElementById("brandAppSub"),
+    brandUserName: document.getElementById("brandUserName"),
+    brandSupName: document.getElementById("brandSupName"),
+    brandSupHandle: document.getElementById("brandSupHandle"),
+    saveBrandingBtn: document.getElementById("saveBrandingBtn"),
+    identityUnitsGrid: document.getElementById("identityUnitsGrid"),
     geminiApiKeyInput: document.getElementById("geminiApiKeyInput"),
     geminiModelSelect: document.getElementById("geminiModelSelect"),
     saveGeminiKeyBtn: document.getElementById("saveGeminiKeyBtn"),
@@ -195,7 +210,7 @@
       .map(
         (img, idx) => `
           <span class="img-chip">
-            <img src="${img.preview}" alt="Captura adjunta ${idx + 1}">
+            <img class="img-chip-thumb" src="${img.preview}" alt="Captura adjunta ${idx + 1}">
             <span>${escapeHtml(img.name)}</span>
             <button type="button" class="btn btn-sm btn-ghost" data-rm-img="${idx}" style="padding:1px 6px;min-height:20px;">×</button>
           </span>`
@@ -314,6 +329,18 @@
           : `Perfil: slot-${s.id}`;
         const noteText = rt.routing_reason || rec.reason || "Listo para enrutamiento automático.";
         const canResume = Boolean(rt.thread_id);
+        const q = s.quota || {};
+        const qFree = q.unlimited ? 100 : (q.available ? Number(q.primary_free ?? 100) : null);
+        const qClass = qFree === null ? "quota-ok" : (qFree >= 50 ? "quota-ok" : (qFree >= 20 ? "quota-warn" : "quota-low"));
+        const quotaHtml = q.available
+          ? `<div class="quota-bar-wrap">
+              <div class="quota-bar-meta mono-num">
+                <span>${q.unlimited ? "Cuota Local · Ilimitada" : `Cuota 5h libre: <strong>${Math.round(qFree)}%</strong>`}</span>
+                <span>${q.unlimited ? "$0 · GPU" : `7d libre: ${Math.round(q.secondary_free ?? 0)}%`}</span>
+              </div>
+              <div class="quota-bar-track"><div class="quota-bar-fill ${qClass}" style="width:${Math.max(4, Math.min(100, qFree ?? 0))}%"></div></div>
+            </div>`
+          : "";
 
         return `
           <article class="slot-card" data-slot="${s.id}">
@@ -323,7 +350,7 @@
                 <div class="agent-avatar" style="color:${escapeHtml(s.accent)};background:${escapeHtml(s.accent)}1f;">${AVATARS[s.id] || `U${s.id}`}</div>
                 <div class="slot-id-group">
                   <div class="slot-code-row" style="flex-wrap:wrap;">
-                    <span class="slot-code mono-num" style="color:${escapeHtml(s.accent)}">${escapeHtml(s.code)}</span>
+                    <span class="slot-code mono-num" style="color:${escapeHtml(s.accent)}">${escapeHtml(s.code)} · @${escapeHtml(s.handle || `unit${s.id}`)}</span>
                     <span class="status-pill status-${escapeHtml(st)}">${escapeHtml(statusLabel(st))}</span>
                     <span class="model-pill mono-num">
                       ${dm.isAuto ? "Auto · " : ""}${escapeHtml(dm.name)} · ${escapeHtml(effortLabel(dm.effort))}
@@ -346,6 +373,8 @@
                 <button class="btn btn-sm btn-ghost" type="button" data-login-slot="${s.id}">Login</button>
               </div>
             </div>
+
+            ${quotaHtml}
 
             <div class="supervisor-note">
               <span><strong>Criterio:</strong> ${escapeHtml(noteText)}</span>
@@ -1151,10 +1180,22 @@
         /(^|[\s(>])(https?:\/\/[^\s<)]+)/g,
         '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>'
       );
-      s = s.replace(
-        /(^|[\s(>])(@(?:antigravity|supervisor|agy|astra|hoshimi|silver|sol|stelle|qa|blade|fairy|local|todos|all|consejo|debate|unit-?0?[0-6]))\b/gi,
-        '$1<span class="mention-tag">$2</span>'
+      const dynHandles = new Set([
+        "antigravity", "supervisor", "agy", "astra", "hoshimi", "silver", "sol",
+        "stelle", "qa", "blade", "fairy", "local", "todos", "all", "consejo", "debate",
+      ]);
+      const supH = (state.data?.config?.branding?.supervisor_handle || "").replace(/^@+/, "").trim();
+      if (supH) dynHandles.add(supH.toLowerCase());
+      (state.data?.slots || []).forEach((sl) => {
+        const h = (sl.handle || "").replace(/^@+/, "").trim();
+        if (h) dynHandles.add(h.toLowerCase());
+      });
+      const escRx = (v) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const mentionRe = new RegExp(
+        `(^|[\\s(>])(@(?:${Array.from(dynHandles).map(escRx).join("|")}|unit-?0?[0-6]))\\b`,
+        "gi"
       );
+      s = s.replace(mentionRe, '$1<span class="mention-tag">$2</span>');
       return s;
     };
 
@@ -1246,11 +1287,16 @@
       }
     }
     if (els.agBridgeDetail) {
+      const b = state.data.config?.branding || {};
+      const supName = b.supervisor_name || "Antigravity";
+      const supHandle = (b.supervisor_handle || "antigravity").replace(/^@+/, "");
+      const agTitle = document.getElementById("agBridgeTitle");
+      if (agTitle) agTitle.textContent = `UNIT-00 · ${supName}`;
       els.agBridgeDetail.innerHTML = bridge.listener_active
-        ? "Agente Antigravity activo en reposo (0% CPU). Etiquétame con <code>@antigravity</code> y respondo al instante."
+        ? `Agente ${escapeHtml(supName)} activo en reposo (0% CPU). Etiquétame con <code>@${escapeHtml(supHandle)}</code> y respondo al instante.`
         : bridge.gemini_api_configured
-          ? "Supervisor Antigravity responde 24/7 en Chat Estudio + MCP global activo."
-          : "Usa <code>@antigravity</code> para enviar a mi buzón MCP o activar escucha en vivo.";
+          ? `Supervisor ${escapeHtml(supName)} responde 24/7 en Chat Estudio + MCP global activo.`
+          : `Usa <code>@${escapeHtml(supHandle)}</code> para enviar a mi buzón MCP o activar escucha en vivo.`;
     }
 
     const entries = state.data.knowledge || [];
@@ -1294,20 +1340,100 @@
     });
   }
 
+  function renderBranding() {
+    if (!state.data) return;
+    const b = state.data.config?.branding || {};
+    const appName = b.app_name || ".eter Swarm";
+    const appSub = b.app_subtitle || "Supervisor · 5 Cloud + 1 Local";
+    const userName = b.user_name || "Eter";
+    const supName = b.supervisor_name || "Antigravity";
+    const supHandle = b.supervisor_handle || "antigravity";
+
+    if (els.brandTitle) els.brandTitle.textContent = appName;
+    if (els.brandSub) els.brandSub.textContent = appSub;
+    document.title = `${appName} — Mission Control`;
+
+    // Sync quick @mention chips in Chat Estudio with current custom handles
+    document.querySelectorAll("[data-quick-slot]").forEach((btn) => {
+      const qsid = Number(btn.dataset.quickSlot);
+      let handle = supHandle.replace(/^@+/, "");
+      if (qsid > 0) {
+        const sl = (state.data.slots || []).find((x) => x.id === qsid);
+        if (sl) handle = (sl.handle || `unit${sl.id}`).replace(/^@+/, "");
+      }
+      if (handle) {
+        btn.dataset.insertMention = `@${handle} `;
+        btn.textContent = `@${handle}`;
+      }
+    });
+
+    // Populate Identity form only when inputs aren't actively being edited
+    const fill = (el, val) => {
+      if (el && document.activeElement !== el) el.value = val;
+    };
+    fill(els.brandAppName, appName);
+    fill(els.brandAppSub, appSub);
+    fill(els.brandUserName, userName);
+    fill(els.brandSupName, supName);
+    fill(els.brandSupHandle, supHandle);
+
+    // Update Chat Estudio target selector labels dynamically with custom names
+    if (els.chatTargetSelect && document.activeElement !== els.chatTargetSelect) {
+      const curVal = els.chatTargetSelect.value || "-1";
+      const slots = state.data.slots || [];
+      const opts = [
+        `<option value="-1">Sala de Debate (Todos · usa @)</option>`,
+        `<option value="0">Directo: UNIT-00 · ${escapeHtml(supName)} (Supervisor)</option>`,
+        ...slots.map((s) => `<option value="${s.id}">Directo: ${escapeHtml(s.code)} · ${escapeHtml(s.name)} (@${escapeHtml(s.handle || `unit${s.id}`)})</option>`),
+        `<option value="1,3,6">Comparar ×3 (UNIT-01 + UNIT-03 + UNIT-06)</option>`,
+        `<option value="0,1,3,4,6">Consejo Completo (@todos)</option>`,
+      ];
+      els.chatTargetSelect.innerHTML = opts.join("");
+      els.chatTargetSelect.value = curVal;
+    }
+
+    // Render 6-unit rename table inside Supervisor view when not typing in it
+    if (els.identityUnitsGrid && !els.identityUnitsGrid.contains(document.activeElement)) {
+      els.identityUnitsGrid.innerHTML = (state.data.slots || [])
+        .map(
+          (s) => `
+            <div class="identity-unit-row">
+              <strong class="mono-num" style="color:${escapeHtml(s.accent)};font-size:12px;">${escapeHtml(s.code)}</strong>
+              <input class="field-input" type="text" data-id-name="${s.id}" value="${escapeHtml(s.name)}" placeholder="Nombre" aria-label="Nombre de ${escapeHtml(s.code)}">
+              <input class="field-input mono-num" type="text" data-id-handle="${s.id}" value="@${escapeHtml(s.handle || `unit${s.id}`)}" placeholder="@alias" aria-label="Alias de ${escapeHtml(s.code)}">
+              <input class="field-input" type="text" data-id-role="${s.id}" value="${escapeHtml(s.role)}" placeholder="Rol" aria-label="Rol de ${escapeHtml(s.code)}">
+              <button class="btn btn-sm" type="button" data-save-identity="${s.id}">Guardar</button>
+            </div>`
+        )
+        .join("");
+
+      els.identityUnitsGrid.querySelectorAll("[data-save-identity]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const sid = Number(btn.dataset.saveIdentity);
+          const name = els.identityUnitsGrid.querySelector(`[data-id-name="${sid}"]`).value.trim();
+          const handle = els.identityUnitsGrid.querySelector(`[data-id-handle="${sid}"]`).value.trim();
+          const role = els.identityUnitsGrid.querySelector(`[data-id-role="${sid}"]`).value.trim();
+          await api(`/api/slots/${sid}`, { method: "PATCH", body: JSON.stringify({ name, handle, role }) });
+          showToast(`Identidad de UNIT-0${sid} actualizada`);
+        });
+      });
+    }
+  }
+
   function renderChat() {
     if (!state.data || !els.chatFeed) return;
+    const b = state.data.config?.branding || {};
+    const userName = b.user_name || "Eter";
+    const supName = b.supervisor_name || "Antigravity";
     const msgs = state.data.chat_messages || [];
     const runningSlots = (state.data.slots || []).filter((s) => s.runtime?.status === "running");
 
-    if (!msgs.length && !runningSlots.length) {
+    if (!msgs.length && !runningSlots.length && !state.data.antigravity_bridge?.supervisor_typing) {
       els.chatFeed.innerHTML = `
         <div class="chat-empty-state">
-          <h3 class="chat-empty-title">Chat Estudio · Fairy Web &amp; Escuadrón</h3>
+          <h3 class="chat-empty-title">Chat Estudio · Sala de Debate</h3>
           <p style="margin:0;font-size:13.5px;line-height:1.6;">
-            Conversa con <strong>UNIT-06 · Fairy Local</strong> (RTX 3050 · $0 · con búsqueda web en vivo y memoria <code>KNOWLEDGE.md</code>) o selecciona <strong>Comparar ×3</strong> para contrastar a Astra, Sol y Fairy en paralelo.
-          </p>
-          <p style="margin:0;font-size:12px;color:var(--text-muted);">
-            Atajos: <code>Enter</code> envía · <code>Shift+Enter</code> nueva línea · <code>/web &lt;consulta&gt;</code> fuerza búsqueda · <code>/aprender &lt;tema&gt;</code> investiga y guarda conocimiento.
+            Escribe <code>@</code> para etiquetar a cualquier unidad (o <code>@todos</code> para debatir en grupo) y pega capturas directo con <code>Ctrl+V</code>.
           </p>
         </div>`;
       return;
@@ -1319,9 +1445,9 @@
         const isSupervisor = !isUser && m.slot_id === 0;
         const slot = m.slot_id ? state.data.slots.find((x) => x.id === m.slot_id) : null;
         const header = isUser
-          ? "Tú (Eter)"
+          ? `Tú (${userName})`
           : isSupervisor
-            ? `UNIT-00 · Antigravity Supervisor ${m.model ? `(${m.model})` : ""}`
+            ? `UNIT-00 · ${supName} Supervisor ${m.model ? `(${m.model})` : ""}`
             : `${slot ? `${slot.code} · ${slot.name}` : `Slot ${m.slot_id}`} ${m.model ? `(${m.model})` : ""}`;
         const sources = Array.isArray(m.sources) ? m.sources : [];
         const sourcesHtml = sources.length
@@ -1330,6 +1456,16 @@
                 (src, idx) =>
                   `<a class="chat-source-link" href="${escapeHtml(src.url || "#")}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(src.title || src.url || "")}">[${idx + 1}] ${escapeHtml(src.title || src.url || "Fuente")}</a>`
               )
+              .join("")}</div>`
+          : "";
+        const imgs = Array.isArray(m.images) ? m.images : [];
+        const imgsHtml = imgs.length
+          ? `<div class="chat-bubble-images">${imgs
+              .map((p) => {
+                const fname = String(p).split("/").pop();
+                const url = `/api/uploads/${encodeURIComponent(fname)}`;
+                return `<a href="${url}" target="_blank" rel="noopener noreferrer"><img class="chat-bubble-img" src="${url}" alt="Captura adjunta"></a>`;
+              })
               .join("")}</div>`
           : "";
         return `
@@ -1348,6 +1484,7 @@
               </div>
             </div>
             <div class="chat-bubble-body">${renderMarkdown(m.content || "")}</div>
+            ${imgsHtml}
             ${sourcesHtml}
           </article>`;
       })
@@ -1423,6 +1560,7 @@
   function renderAll() {
     if (!state.data) return;
     applyTheme(state.data.config?.theme, state.data.eter_theme, state.data.config?.custom_theme);
+    renderBranding();
     renderProjectsAndDocs();
     renderTelemetry();
     renderMiniRoster();
@@ -1703,23 +1841,75 @@
   const mentionState = { open: false, items: [], index: 0, start: 0, end: 0 };
 
   function buildMentionCatalog() {
+    const b = state.data?.config?.branding || {};
+    const supName = b.supervisor_name || "Antigravity";
+    const supHandle = b.supervisor_handle || "antigravity";
     const bridge = state.data?.antigravity_bridge || {};
     const agStatus = bridge.listener_active
       ? "En escucha · 0% CPU"
       : bridge.gemini_api_configured
         ? "Gemini Live"
         : "Buzón MCP";
-    const list = [
-      { tag: "@antigravity", name: "UNIT-00 · Antigravity", desc: `Supervisor (${agStatus})` },
-      { tag: "@fairy", name: "UNIT-06 · Fairy Local", desc: "RTX 3050 · Web + Deep Research ($0)" },
-      { tag: "@astra", name: "UNIT-01 · Astra Prime", desc: "Arquitecto & Planificación" },
-      { tag: "@silver", name: "UNIT-03 · Silver Core", desc: "Backend & Refactorización" },
-      { tag: "@stelle", name: "UNIT-04 · Stelle QA", desc: "Testing & Auditoría" },
-      { tag: "@blade", name: "UNIT-05 · Blade Runner", desc: "Docs & Tareas Batch" },
-      { tag: "@hoshimi", name: "UNIT-02 · Hoshimi UI", desc: "Descanso laboral (cuota baja)" },
-      { tag: "@todos", name: "Consejo de Debate", desc: "Antigravity + Astra + Silver + Stelle + Fairy" },
-    ];
+    const list = [{ tag: `@${supHandle}`, name: `UNIT-00 · ${supName}`, desc: `Supervisor (${agStatus})` }];
+    (state.data?.slots || []).forEach((s) => {
+      const q = s.quota || {};
+      const qTxt = q.unlimited
+        ? "∞ $0"
+        : q.available
+          ? `5h ${Math.round(q.primary_free ?? 0)}% libre`
+          : "";
+      const roleTxt = s.reserved ? "Descanso laboral" : s.role;
+      list.push({
+        tag: `@${s.handle || `unit${s.id}`}`,
+        name: `${s.code} · ${s.name}`,
+        desc: qTxt ? `${roleTxt} · ${qTxt}` : roleTxt,
+      });
+    });
+    list.push({ tag: "@todos", name: "Consejo de Debate", desc: "Todas las unidades activas + Supervisor" });
     return list;
+  }
+
+  function renderChatImgStrip() {
+    if (!els.chatImgStrip) return;
+    if (!state.chatImages.length) {
+      els.chatImgStrip.hidden = true;
+      els.chatImgStrip.innerHTML = "";
+      return;
+    }
+    els.chatImgStrip.hidden = false;
+    els.chatImgStrip.innerHTML = state.chatImages
+      .map(
+        (img, idx) => `
+          <div class="chat-img-chip">
+            <img class="chat-img-thumb" src="${escapeHtml(img.url)}" alt="${escapeHtml(img.name || "Captura")}">
+            <span style="font-size:11px;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(img.name || "imagen")}</span>
+            <button class="btn btn-sm btn-ghost" type="button" data-rm-chat-img="${idx}" aria-label="Quitar imagen" style="padding:1px 6px;font-size:11px;">×</button>
+          </div>`
+      )
+      .join("");
+    els.chatImgStrip.querySelectorAll("[data-rm-chat-img]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.chatImages.splice(Number(btn.dataset.rmChatImg), 1);
+        renderChatImgStrip();
+      });
+    });
+  }
+
+  async function uploadChatImageFile(file) {
+    if (!file || !file.type.startsWith("image/")) return;
+    const dataUrl = await new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(fr.result);
+      fr.onerror = reject;
+      fr.readAsDataURL(file);
+    });
+    const res = await api("/api/uploads", {
+      method: "POST",
+      body: JSON.stringify({ filename: file.name || "captura.png", data_url: dataUrl }),
+    });
+    state.chatImages.push({ path: res.path, url: res.url, name: res.name });
+    renderChatImgStrip();
+    showToast(`Imagen adjunta: ${res.name}`);
   }
 
   function closeMentionPopup() {
@@ -1798,7 +1988,7 @@
   async function sendStudioChat() {
     closeMentionPopup();
     const message = els.chatInput.value.trim();
-    if (!message) return;
+    if (!message && !state.chatImages.length) return;
     const slots = els.chatTargetSelect.value
       .split(",")
       .map((n) => Number(n.trim()))
@@ -1806,14 +1996,18 @@
     const web_mode = els.chatWebMode ? els.chatWebMode.value : "auto";
     const cognitive_mode = els.chatCognitiveMode ? els.chatCognitiveMode.value : "auto";
     const auto_learn = els.chatAutoLearnChk ? Boolean(els.chatAutoLearnChk.checked) : true;
+    const images = state.chatImages.map((i) => i.path);
     els.chatInput.value = "";
+    state.chatImages = [];
+    renderChatImgStrip();
     autoResizeChatInput();
     try {
       const res = await api("/api/chat", {
         method: "POST",
         body: JSON.stringify({
-          message,
+          message: message || "(Imagen adjunta)",
           slots,
+          images,
           resume: Boolean(els.chatResumeChk && els.chatResumeChk.checked),
           web_mode,
           cognitive_mode,
@@ -1821,7 +2015,7 @@
         }),
       });
       if (res.note_only) {
-        showToast("Publicado en la sala · Etiqueta con @fairy, @antigravity, @astra o @todos para que respondan");
+        showToast("Publicado en la sala · Etiqueta con @ para despertar a un agente");
       } else {
         const count = (res.launched || []).length;
         showToast(count > 1 ? `Debate lanzado a ${count} agentes en paralelo` : "Mensaje enviado");
@@ -1831,6 +2025,65 @@
     }
   }
   document.getElementById("chatSendBtn").addEventListener("click", sendStudioChat);
+  if (els.chatAttachBtn && els.chatFileInput) {
+    els.chatAttachBtn.addEventListener("click", () => els.chatFileInput.click());
+    els.chatFileInput.addEventListener("change", async () => {
+      for (const f of Array.from(els.chatFileInput.files || [])) {
+        try {
+          await uploadChatImageFile(f);
+        } catch (err) {
+          showToast(err.message);
+        }
+      }
+      els.chatFileInput.value = "";
+    });
+  }
+  els.chatInput.addEventListener("paste", async (e) => {
+    const items = Array.from(e.clipboardData?.items || []);
+    const imgItems = items.filter((it) => it.type && it.type.startsWith("image/"));
+    if (!imgItems.length) return;
+    e.preventDefault();
+    for (const it of imgItems) {
+      const file = it.getAsFile();
+      if (file) {
+        try {
+          await uploadChatImageFile(file);
+        } catch (err) {
+          showToast(err.message);
+        }
+      }
+    }
+  });
+  if (els.chatComposerBox) {
+    els.chatComposerBox.addEventListener("dragover", (e) => e.preventDefault());
+    els.chatComposerBox.addEventListener("drop", async (e) => {
+      const files = Array.from(e.dataTransfer?.files || []).filter((f) => f.type.startsWith("image/"));
+      if (!files.length) return;
+      e.preventDefault();
+      for (const f of files) {
+        try {
+          await uploadChatImageFile(f);
+        } catch (err) {
+          showToast(err.message);
+        }
+      }
+    });
+  }
+  if (els.saveBrandingBtn) {
+    els.saveBrandingBtn.addEventListener("click", async () => {
+      await api("/api/branding", {
+        method: "POST",
+        body: JSON.stringify({
+          app_name: els.brandAppName?.value.trim(),
+          app_subtitle: els.brandAppSub?.value.trim(),
+          user_name: els.brandUserName?.value.trim(),
+          supervisor_name: els.brandSupName?.value.trim(),
+          supervisor_handle: els.brandSupHandle?.value.trim(),
+        }),
+      });
+      showToast("Identidad y nombres guardados");
+    });
+  }
   els.chatInput.addEventListener("input", () => {
     autoResizeChatInput();
     updateMentionAutocomplete();

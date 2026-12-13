@@ -133,6 +133,70 @@ DEFAULT_SLOTS = [
 ]
 
 SPECIALTY_DEFAULTS = {1: "architecture", 2: "visual", 3: "coding", 4: "audit", 5: "ops", 6: "local"}
+HANDLE_DEFAULTS = {1: "astra", 2: "hoshimi", 3: "silver", 4: "stelle", 5: "blade", 6: "fairy"}
+DEFAULT_BRANDING = {
+    "app_name": ".eter Swarm",
+    "app_subtitle": "Supervisor · 5 Cloud + 1 Local",
+    "user_name": "Eter",
+    "supervisor_name": "Antigravity",
+    "supervisor_handle": "antigravity",
+}
+_QUOTA_CACHE: dict[int, tuple[float, dict[str, Any]]] = {}
+
+
+def read_slot_quota(slot_cfg: dict[str, Any]) -> dict[str, Any]:
+    """Read real 5h/7d rate-limit quota remaining from latest Codex session JSONL (0 tokens, cached)."""
+    if slot_cfg.get("provider") == "ollama":
+        return {"available": True, "unlimited": True, "primary_free": 100.0, "secondary_free": 100.0, "label": "∞ Local ($0)"}
+
+    sid = int(slot_cfg["id"])
+    pdir = profile_dir(sid)
+    jfiles = sorted(pdir.glob("sessions/**/*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
+    if not jfiles:
+        return {"available": False, "unlimited": False, "label": "Sin lecturas aún"}
+
+    latest = jfiles[0]
+    try:
+        mtime = latest.stat().st_mtime
+    except OSError:
+        return {"available": False, "unlimited": False, "label": "Sin lecturas aún"}
+
+    cached = _QUOTA_CACHE.get(sid)
+    if cached and cached[0] == mtime:
+        return cached[1]
+
+    result: dict[str, Any] = {"available": False, "unlimited": False, "label": "Sin lecturas aún"}
+    for jf in jfiles[:3]:
+        try:
+            lines = jf.read_text(encoding="utf-8", errors="replace").splitlines()
+            for ln in reversed(lines):
+                if "rate_limits" not in ln:
+                    continue
+                obj = json.loads(ln)
+                rl = (obj.get("payload") or {}).get("rate_limits") or obj.get("rate_limits")
+                if not rl:
+                    continue
+                p_used = (rl.get("primary") or {}).get("used_percent")
+                s_used = (rl.get("secondary") or {}).get("used_percent")
+                if p_used is not None:
+                    p_free = max(0.0, round(100.0 - float(p_used), 1))
+                    s_free = max(0.0, round(100.0 - float(s_used or 0.0), 1))
+                    result = {
+                        "available": True,
+                        "unlimited": False,
+                        "primary_used": round(float(p_used), 1),
+                        "primary_free": p_free,
+                        "secondary_used": round(float(s_used or 0.0), 1),
+                        "secondary_free": s_free,
+                        "label": f"5h: {int(round(p_free))}% · 7d: {int(round(s_free))}%",
+                    }
+                    break
+            if result.get("available"):
+                break
+        except Exception:
+            continue
+    _QUOTA_CACHE[sid] = (mtime, result)
+    return result
 
 
 def ensure_dirs() -> None:
@@ -163,10 +227,21 @@ def load_config() -> dict[str, Any]:
                     if "reserved" not in s:
                         s["reserved"] = (s.get("id") == 2)
                         changed = True
+                    if "handle" not in s or not str(s.get("handle") or "").strip():
+                        s["handle"] = HANDLE_DEFAULTS.get(s.get("id"), f"unit{s.get('id')}")
+                        changed = True
                 # Automatically migrate existing v2 configs to include UNIT-06 Fairy Local
                 if 6 not in existing_ids:
                     data["slots"].append(dict(DEFAULT_SLOTS[5]))
                     changed = True
+                if "branding" not in data or not isinstance(data.get("branding"), dict):
+                    data["branding"] = dict(DEFAULT_BRANDING)
+                    changed = True
+                else:
+                    for bk, bv in DEFAULT_BRANDING.items():
+                        if bk not in data["branding"]:
+                            data["branding"][bk] = bv
+                            changed = True
                 if "quality_gates" not in data:
                     data["quality_gates"] = []
                     changed = True
@@ -184,10 +259,11 @@ def load_config() -> dict[str, Any]:
     cfg = {
         "theme": "sekai-eter",
         "custom_theme": {},
+        "branding": dict(DEFAULT_BRANDING),
         "active_project_id": db.DEFAULT_PROJECT_ID,
         "default_cwd": str(APP_DIR),
         "quality_gates": [],
-        "slots": [dict(s) for s in DEFAULT_SLOTS],
+        "slots": [{**s, "handle": HANDLE_DEFAULTS.get(s["id"], f"unit{s['id']}")} for s in DEFAULT_SLOTS],
     }
     save_config(cfg)
     return cfg
@@ -647,6 +723,7 @@ class SwarmHub:
                     **s,
                     "available_models": avail,
                     "recommended": rec,
+                    "quota": read_slot_quota(s),
                     "totals": totals.get(s["id"], {"runs": 0, "input_tokens": 0, "output_tokens": 0}),
                     "runtime": self.runtimes[s["id"]].to_public(),
                 }
@@ -823,6 +900,7 @@ class SwarmHub:
                     auto_learn=auto_learn,
                     cognitive_mode=cognitive_mode,
                     raw_user_query=raw_user_query or prompt,
+                    images=img_list,
                 )
             )
         else:
@@ -892,6 +970,7 @@ class SwarmHub:
         auto_learn: bool = True,
         cognitive_mode: str = "auto",
         raw_user_query: str = "",
+        images: list[str] | None = None,
     ) -> None:
         loop = asyncio.get_running_loop()
         q: asyncio.Queue[tuple[str, dict[str, int] | None] | None] = asyncio.Queue()
@@ -1042,6 +1121,7 @@ class SwarmHub:
                     prompt=final_prompt,
                     system_prompt=sys_prompt,
                     cwd=str(eff_cwd),
+                    images=images,
                 ):
                     loop.call_soon_threadsafe(q.put_nowait, (piece, usage))
             except Exception as exc:
@@ -1632,6 +1712,7 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 class SlotUpdateReq(BaseModel):
     name: str | None = None
+    handle: str | None = None
     role: str | None = None
     specialty: str | None = None
     model: str | None = None
@@ -1639,6 +1720,14 @@ class SlotUpdateReq(BaseModel):
     sandbox: str | None = None
     accent: str | None = None
     reserved: bool | None = None
+
+
+class BrandingReq(BaseModel):
+    app_name: str | None = None
+    app_subtitle: str | None = None
+    user_name: str | None = None
+    supervisor_name: str | None = None
+    supervisor_handle: str | None = None
 
 
 class DispatchReq(BaseModel):
@@ -1910,8 +1999,12 @@ def _call_gemini_supervisor_sync(api_key: str, model: str, system_prompt: str, p
 MENTION_RE = re.compile(r"@([a-zA-Z0-9_-]+)")
 
 
-def parse_chat_mentions(message: str, slots_cfg: list[dict[str, Any]]) -> list[int]:
-    """Parse @mentions in a Chat Estudio message into ordered unique slot IDs (0=Antigravity, 1..6=Units)."""
+def parse_chat_mentions(
+    message: str,
+    slots_cfg: list[dict[str, Any]],
+    branding: dict[str, Any] | None = None,
+) -> list[int]:
+    """Parse @mentions in a Chat Estudio message into ordered unique slot IDs (0=Supervisor, 1..6=Units)."""
     aliases: dict[str, list[int]] = {
         "antigravity": [0],
         "supervisor": [0],
@@ -1952,11 +2045,22 @@ def parse_chat_mentions(message: str, slots_cfg: list[dict[str, Any]]) -> list[i
         "unit06": [6],
         "unit-06": [6],
     }
-    # Dynamic aliases from slot names in config
+    if branding:
+        sup_h = re.sub(r"[^a-z0-9_-]+", "", (branding.get("supervisor_handle") or "").lower().lstrip("@"))
+        if sup_h:
+            aliases[sup_h] = [0]
+        sup_first = re.sub(r"[^a-z0-9_-]+", "", (branding.get("supervisor_name") or "").split()[0].lower()) if branding.get("supervisor_name") else ""
+        if sup_first:
+            aliases[sup_first] = [0]
+
+    # Dynamic aliases from custom handles & slot names in config
     active_council = [0]
     for s in slots_cfg:
         sid = int(s["id"])
-        first = (s.get("name") or "").split()[0].lower()
+        custom_h = re.sub(r"[^a-z0-9_-]+", "", (s.get("handle") or "").lower().lstrip("@"))
+        if custom_h:
+            aliases[custom_h] = [sid]
+        first = re.sub(r"[^a-z0-9_-]+", "", (s.get("name") or "").split()[0].lower()) if s.get("name") else ""
         if first and first not in aliases:
             aliases[first] = [sid]
         if not s.get("reserved") and sid in (1, 3, 4, 6):
@@ -1979,6 +2083,9 @@ def parse_chat_mentions(message: str, slots_cfg: list[dict[str, Any]]) -> list[i
 async def api_chat_send(req: ChatReq) -> dict[str, Any]:
     proj = hub.active_project()
     pid = proj["id"]
+    branding = hub.config.get("branding") or DEFAULT_BRANDING
+    user_label = branding.get("user_name") or "Eter"
+    sup_label = branding.get("supervisor_name") or "Antigravity"
     prev_msgs = db.list_chat_messages(pid, 24)[-10:]
     raw_msg = req.message.strip()
     user_msg = db.add_chat_message(
@@ -1988,29 +2095,30 @@ async def api_chat_send(req: ChatReq) -> dict[str, Any]:
             "role": "user",
             "slot_id": None,
             "content": raw_msg,
+            "images": req.images,
         }
     )
     await hub.broadcast({"type": "state", "state": hub.snapshot()})
 
     # Build rich multi-agent debate history so every unit sees who said what
     slot_names = {int(s["id"]): f"{s['code']} · {s['name']}" for s in hub.config["slots"]}
-    slot_names[0] = "UNIT-00 · Antigravity Supervisor"
+    slot_names[0] = f"UNIT-00 · {sup_label} Supervisor"
     history_lines = []
     for m in prev_msgs:
-        who = "Tú (Eter)" if m["role"] == "user" else slot_names.get(m.get("slot_id"), f"Slot {m.get('slot_id')}")
+        who = f"Tú ({user_label})" if m["role"] == "user" else slot_names.get(m.get("slot_id"), f"Slot {m.get('slot_id')}")
         history_lines.append(f"{who}: {(m.get('content') or '')[:460]}")
     chat_prompt = raw_msg
     if history_lines and not req.resume:
         chat_prompt = (
-            "Sala de Debate grupal de .eter Swarm (últimos mensajes):\n"
+            "Sala de Debate grupal (últimos mensajes):\n"
             + "\n".join(history_lines)
-            + "\n\nMensaje actual de Eter:\n"
+            + f"\n\nMensaje actual de {user_label}:\n"
             + chat_prompt
             + "\n\nResponde participando en el debate de forma directa y constructiva."
         )
 
     # Resolve targets: explicit @mentions ALWAYS take precedence in Debate Room or anywhere!
-    mentioned_slots = parse_chat_mentions(raw_msg, hub.config["slots"])
+    mentioned_slots = parse_chat_mentions(raw_msg, hub.config["slots"], branding=branding)
     if mentioned_slots:
         target_slots = mentioned_slots
     elif req.slots == [-1]:
@@ -2022,12 +2130,13 @@ async def api_chat_send(req: ChatReq) -> dict[str, Any]:
     launched, errors = [], []
     for sid in target_slots:
         if int(sid) == 0:
-            # UNIT-00 · Antigravity Supervisor live event-driven agent / MCP Inbox / optional Gemini Live
+            # UNIT-00 · Supervisor live event-driven agent / MCP Inbox / optional Gemini Live
             inbox_item = db.add_supervisor_inbox(
                 {
                     "id": uuid.uuid4().hex[:10],
                     "project_id": pid,
                     "message": raw_msg,
+                    "images": req.images,
                     "status": "pending",
                 }
             )
@@ -2400,6 +2509,22 @@ async def api_settings(req: SettingsReq) -> dict[str, Any]:
     return {"ok": True, "config": hub.config}
 
 
+@app.post("/api/branding")
+async def api_branding(req: BrandingReq) -> dict[str, Any]:
+    branding = dict(hub.config.get("branding") or DEFAULT_BRANDING)
+    for key in ("app_name", "app_subtitle", "user_name", "supervisor_name", "supervisor_handle"):
+        val = getattr(req, key)
+        if val is not None and val.strip():
+            cleaned = val.strip()[:60]
+            if key == "supervisor_handle":
+                cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "", cleaned.lstrip("@")).lower() or "antigravity"
+            branding[key] = cleaned
+    hub.config["branding"] = branding
+    save_config(hub.config)
+    await hub.broadcast({"type": "state", "state": hub.snapshot()})
+    return {"ok": True, "branding": branding}
+
+
 @app.post("/api/uploads")
 async def api_upload_image(req: UploadImageReq) -> dict[str, Any]:
     if "," not in req.data_url or not req.data_url.startswith("data:image/"):
@@ -2412,15 +2537,26 @@ async def api_upload_image(req: UploadImageReq) -> dict[str, Any]:
     fname = f"img-{int(time.time())}-{uuid.uuid4().hex[:6]}.{ext}"
     out_path = UPLOADS_DIR / fname
     out_path.write_bytes(raw)
-    return {"ok": True, "path": str(out_path), "name": req.filename or fname}
+    return {"ok": True, "path": str(out_path), "url": f"/api/uploads/{fname}", "name": req.filename or fname}
+
+
+@app.get("/api/uploads/{fname}")
+async def api_get_upload(fname: str) -> FileResponse:
+    safe_name = Path(fname).name
+    target = (UPLOADS_DIR / safe_name).resolve()
+    if not str(target).startswith(str(UPLOADS_DIR.resolve())) or not target.is_file():
+        raise HTTPException(status_code=404, detail="Imagen no encontrada")
+    return FileResponse(target)
 
 
 @app.patch("/api/slots/{slot_id}")
 async def api_update_slot(slot_id: int, req: SlotUpdateReq) -> dict[str, Any]:
     scfg = hub.get_slot_cfg(slot_id)
-    for field_name in ("name", "role", "specialty", "model", "effort", "sandbox", "accent", "reserved"):
+    for field_name in ("name", "handle", "role", "specialty", "model", "effort", "sandbox", "accent", "reserved"):
         val = getattr(req, field_name)
         if val is not None:
+            if field_name == "handle":
+                val = re.sub(r"[^a-zA-Z0-9_-]+", "", str(val).lstrip("@")).lower() or HANDLE_DEFAULTS.get(slot_id, f"unit{slot_id}")
             scfg[field_name] = val
     save_config(hub.config)
     await hub.broadcast({"type": "state", "state": hub.snapshot()})

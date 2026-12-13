@@ -7,8 +7,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/themes.css?v=3.4">
-  <link rel="stylesheet" href="/static/styles.css?v=3.4">
+  <link rel="stylesheet" href="/static/themes.css?v=3.5">
+  <link rel="stylesheet" href="/static/styles.css?v=3.5">
 </head>
 <body>
   <div class="app-shell">
@@ -19,8 +19,8 @@
           <img src="/static/assets/sekai/eter-orbit.svg" alt="" width="38" height="38" style="display:block;width:38px;height:38px;">
         </div>
         <div>
-          <h1 class="brand-title">.eter Swarm</h1>
-          <p class="brand-sub">Supervisor · 5 Cloud + 1 Local</p>
+          <h1 id="brandTitle" class="brand-title">.eter Swarm</h1>
+          <p id="brandSub" class="brand-sub">Supervisor · 5 Cloud + 1 Local</p>
         </div>
       </div>
 
@@ -393,15 +393,17 @@
 
               <div id="chatFeed" class="chat-feed"></div>
 
-              <div class="panel-box cream-panel chat-composer">
+              <div id="chatComposerBox" class="panel-box cream-panel chat-composer">
                 <div id="mentionPopup" class="mention-popup" role="listbox" aria-label="Etiquetar agente" hidden></div>
-                <textarea id="chatInput" class="field-textarea chat-textarea" rows="2" placeholder="Debate con todos: escribe @ para etiquetar (@antigravity, @fairy, @astra, @silver, @stelle, @todos)... Enter envía · Shift+Enter nueva línea"></textarea>
+                <div id="chatImgStrip" class="chat-img-strip" hidden></div>
+                <input id="chatFileInput" type="file" accept="image/*" multiple hidden>
+                <textarea id="chatInput" class="field-textarea chat-textarea" rows="2" placeholder="Debate con todos: escribe @ para etiquetar · Ctrl+V pega capturas · Enter envía · Shift+Enter nueva línea"></textarea>
                 <div class="chat-composer-bar">
-                  <div class="chat-composer-hints">
-                    <button class="slot-chip chat-cmd-chip" type="button" data-insert-mention="@antigravity ">@antigravity</button>
-                    <button class="slot-chip chat-cmd-chip" type="button" data-insert-mention="@fairy ">@fairy</button>
-                    <button class="slot-chip chat-cmd-chip" type="button" data-insert-mention="@astra ">@astra</button>
-                    <button class="slot-chip chat-cmd-chip" type="button" data-insert-mention="@silver ">@silver</button>
+                  <div id="chatQuickChips" class="chat-composer-hints">
+                    <button class="slot-chip chat-cmd-chip" type="button" data-quick-slot="0" data-insert-mention="@antigravity ">@antigravity</button>
+                    <button class="slot-chip chat-cmd-chip" type="button" data-quick-slot="6" data-insert-mention="@fairy ">@fairy</button>
+                    <button class="slot-chip chat-cmd-chip" type="button" data-quick-slot="1" data-insert-mention="@astra ">@astra</button>
+                    <button class="slot-chip chat-cmd-chip" type="button" data-quick-slot="3" data-insert-mention="@silver ">@silver</button>
                     <button class="slot-chip chat-cmd-chip" type="button" data-insert-mention="@todos ">@todos</button>
                     <button class="slot-chip chat-cmd-chip" type="button" data-insert-cmd="/deep ">/deep</button>
                     <button class="slot-chip chat-cmd-chip" type="button" data-insert-cmd="/repo ">/repo</button>
@@ -410,7 +412,10 @@
                       <input id="chatResumeChk" type="checkbox"> Continuar hilo
                     </label>
                   </div>
-                  <button id="chatSendBtn" class="btn btn-primary" type="button">Enviar</button>
+                  <div style="display:flex;gap:8px;align-items:center;">
+                    <button id="chatAttachBtn" class="btn btn-sm" type="button" title="Adjuntar imagen (o pega con Ctrl+V)">Imagen</button>
+                    <button id="chatSendBtn" class="btn btn-primary" type="button">Enviar</button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -426,7 +431,7 @@
 
               <div id="antigravityBridgeBox" class="bridge-status-card">
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
-                  <strong style="font-size:12px;">UNIT-00 · Antigravity</strong>
+                  <strong id="agBridgeTitle" style="font-size:12px;">UNIT-00 · Antigravity</strong>
                   <span id="agBridgeBadge" class="status-pill status-done">MCP Activo</span>
                 </div>
                 <div id="agBridgeDetail" style="font-size:11px;color:var(--text-muted);line-height:1.4;">Conectado vía MCP global + CLI <code>eter-swarm reply</code>.</div>
@@ -506,6 +511,35 @@ eter-swarm diff 2                                    # Ver git diff del worktree
 eter-swarm stop 1                                    # Detener Slot 1 (o --all)</pre>
           </div>
           <div class="panel-box">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+              <h3 class="panel-title">Identidad &amp; Personalización de Nombres (Listo para compartir)</h3>
+              <button id="saveBrandingBtn" class="btn btn-sm btn-primary" type="button">Guardar nombres</button>
+            </div>
+            <div class="theme-studio-grid">
+              <label class="field">
+                <span class="field-label">Nombre de la app</span>
+                <input id="brandAppName" class="field-input" type="text" placeholder=".eter Swarm">
+              </label>
+              <label class="field">
+                <span class="field-label">Subtítulo</span>
+                <input id="brandAppSub" class="field-input" type="text" placeholder="Supervisor · 5 Cloud + 1 Local">
+              </label>
+              <label class="field">
+                <span class="field-label">Tu nombre en chat</span>
+                <input id="brandUserName" class="field-input" type="text" placeholder="Eter">
+              </label>
+              <label class="field">
+                <span class="field-label">Nombre Supervisor (UNIT-00)</span>
+                <input id="brandSupName" class="field-input" type="text" placeholder="Antigravity">
+              </label>
+              <label class="field">
+                <span class="field-label">Alias @ Supervisor</span>
+                <input id="brandSupHandle" class="field-input" type="text" placeholder="antigravity">
+              </label>
+            </div>
+            <div id="identityUnitsGrid" class="identity-units-grid"></div>
+          </div>
+          <div class="panel-box">
             <h3 class="panel-title">Puente Antigravity Supervisor (<code>UNIT-00</code> · MCP + Gemini Live opcional)</h3>
             <pre class="code-block">MCP Global: ~/.gemini/config/mcp_config.json (servidor: eter-swarm · 11 herramientas)
 CLI:        eter-swarm inbox --pending | eter-swarm reply "Respuesta directa al chat" --rule</pre>
@@ -534,6 +568,6 @@ CLI:        eter-swarm inbox --pending | eter-swarm reply "Respuesta directa al 
   </div>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script src="/static/app.js?v=3.4"></script>
+  <script src="/static/app.js?v=3.5"></script>
 </body>
 </html>

@@ -873,7 +873,7 @@ textarea {
   font-size: 11px;
 }
 
-.img-chip img {
+.img-chip-thumb {
   width: 24px;
   height: 24px;
   object-fit: cover;
@@ -1312,6 +1312,129 @@ textarea {
   font-family: var(--font-mono, "JetBrainsMono Nerd Font", monospace);
   font-size: 12.5px;
   font-weight: 600;
+}
+
+/* Live 5h/7d Quota Bar on Squad Cards */
+.quota-bar-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 10px;
+  border-radius: var(--radius-control);
+  background: var(--bg-inset);
+  border: 1px solid var(--border-hairline);
+}
+
+.quota-bar-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.quota-bar-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--border-strong) 45%, transparent);
+  overflow: hidden;
+}
+
+.quota-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 220ms ease;
+}
+
+.quota-ok {
+  background: var(--ok);
+}
+
+.quota-warn {
+  background: #f5b95b;
+}
+
+.quota-low {
+  background: var(--danger);
+}
+
+/* Chat Estudio Image Paste & Inline Bubble Gallery */
+.chat-img-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 4px;
+}
+
+.chat-img-strip[hidden] {
+  display: none;
+}
+
+.chat-img-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: var(--radius-control);
+  background: var(--bg-inset);
+  border: 1px solid var(--border-strong);
+}
+
+.chat-img-thumb {
+  width: 46px;
+  height: 36px;
+  object-fit: cover;
+  border-radius: 6px;
+  display: block;
+}
+
+.chat-bubble-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.chat-bubble-images a {
+  display: inline-block;
+  border-radius: var(--radius-control);
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+}
+
+.chat-bubble-img {
+  display: block;
+  max-width: 280px;
+  max-height: 190px;
+  object-fit: cover;
+}
+
+/* Shareable Identity & Name Customizer */
+.identity-units-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.identity-unit-row {
+  display: grid;
+  grid-template-columns: 76px minmax(130px, 1fr) 130px minmax(160px, 1.4fr) auto;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 10px;
+  border-radius: var(--radius-control);
+  background: var(--bg-inset);
+  border: 1px solid var(--border-hairline);
+}
+
+@media (max-width: 900px) {
+  .identity-unit-row {
+    grid-template-columns: 1fr 1fr;
+  }
 }
 
 .chat-textarea {

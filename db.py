@@ -95,6 +95,7 @@ def init_db(db_path: Path | None = None, default_cwd: str | None = None) -> None
                 effort TEXT DEFAULT '',
                 content TEXT NOT NULL,
                 sources_json TEXT DEFAULT '[]',
+                images_json TEXT DEFAULT '[]',
                 learned_id TEXT DEFAULT '',
                 cognitive_mode TEXT DEFAULT '',
                 created_at REAL NOT NULL
@@ -114,6 +115,7 @@ def init_db(db_path: Path | None = None, default_cwd: str | None = None) -> None
                 id TEXT PRIMARY KEY,
                 project_id TEXT DEFAULT 'eter-swarm',
                 message TEXT NOT NULL,
+                images_json TEXT DEFAULT '[]',
                 status TEXT NOT NULL DEFAULT 'pending',
                 reply TEXT DEFAULT '',
                 created_at REAL NOT NULL,
@@ -130,10 +132,12 @@ def init_db(db_path: Path | None = None, default_cwd: str | None = None) -> None
             ("kanban_tasks", "depends_on", "ALTER TABLE kanban_tasks ADD COLUMN depends_on TEXT DEFAULT ''"),
             ("pipelines", "project_id", "ALTER TABLE pipelines ADD COLUMN project_id TEXT DEFAULT 'eter-swarm'"),
             ("chat_messages", "sources_json", "ALTER TABLE chat_messages ADD COLUMN sources_json TEXT DEFAULT '[]'"),
+            ("chat_messages", "images_json", "ALTER TABLE chat_messages ADD COLUMN images_json TEXT DEFAULT '[]'"),
             ("chat_messages", "learned_id", "ALTER TABLE chat_messages ADD COLUMN learned_id TEXT DEFAULT ''"),
             ("chat_messages", "cognitive_mode", "ALTER TABLE chat_messages ADD COLUMN cognitive_mode TEXT DEFAULT ''"),
             ("knowledge_entries", "revisions", "ALTER TABLE knowledge_entries ADD COLUMN revisions INTEGER DEFAULT 1"),
             ("knowledge_entries", "links_json", "ALTER TABLE knowledge_entries ADD COLUMN links_json TEXT DEFAULT '[]'"),
+            ("supervisor_inbox", "images_json", "ALTER TABLE supervisor_inbox ADD COLUMN images_json TEXT DEFAULT '[]'"),
         ):
             cols = {r["name"] for r in con.execute(f"PRAGMA table_info({tbl})").fetchall()}
             if col not in cols:
@@ -398,6 +402,7 @@ def list_pipelines(limit: int = 15, project_id: str | None = None, db_path: Path
 
 def add_chat_message(msg: dict[str, Any], db_path: Path | None = None) -> dict[str, Any]:
     sources = msg.get("sources") or []
+    images = msg.get("images") or []
     rec = {
         "id": msg["id"],
         "project_id": msg.get("project_id", DEFAULT_PROJECT_ID),
@@ -407,6 +412,7 @@ def add_chat_message(msg: dict[str, Any], db_path: Path | None = None) -> dict[s
         "effort": msg.get("effort", ""),
         "content": msg["content"],
         "sources_json": json.dumps(sources, ensure_ascii=False),
+        "images_json": json.dumps(images, ensure_ascii=False),
         "learned_id": msg.get("learned_id", ""),
         "cognitive_mode": msg.get("cognitive_mode", ""),
         "created_at": msg.get("created_at", time.time()),
@@ -415,15 +421,16 @@ def add_chat_message(msg: dict[str, Any], db_path: Path | None = None) -> dict[s
         con.execute(
             """
             INSERT OR REPLACE INTO chat_messages (
-                id, project_id, role, slot_id, model, effort, content, sources_json, learned_id, cognitive_mode, created_at
+                id, project_id, role, slot_id, model, effort, content, sources_json, images_json, learned_id, cognitive_mode, created_at
             ) VALUES (
-                :id, :project_id, :role, :slot_id, :model, :effort, :content, :sources_json, :learned_id, :cognitive_mode, :created_at
+                :id, :project_id, :role, :slot_id, :model, :effort, :content, :sources_json, :images_json, :learned_id, :cognitive_mode, :created_at
             )
             """,
             rec,
         )
     out = dict(rec)
     out["sources"] = sources
+    out["images"] = images
     return out
 
 
@@ -440,6 +447,10 @@ def list_chat_messages(project_id: str, limit: int = 80, db_path: Path | None = 
             item["sources"] = json.loads(item.get("sources_json") or "[]")
         except ValueError:
             item["sources"] = []
+        try:
+            item["images"] = json.loads(item.get("images_json") or "[]")
+        except ValueError:
+            item["images"] = []
         out.append(item)
     return out
 
@@ -507,10 +518,12 @@ def delete_knowledge_entry(entry_id: str, db_path: Path | None = None) -> None:
 
 
 def add_supervisor_inbox(item: dict[str, Any], db_path: Path | None = None) -> dict[str, Any]:
+    images = item.get("images") or []
     rec = {
         "id": item["id"],
         "project_id": item.get("project_id", DEFAULT_PROJECT_ID),
         "message": (item.get("message") or "").strip(),
+        "images_json": json.dumps(images, ensure_ascii=False),
         "status": item.get("status", "pending"),
         "reply": item.get("reply", ""),
         "created_at": item.get("created_at", time.time()),
@@ -520,14 +533,16 @@ def add_supervisor_inbox(item: dict[str, Any], db_path: Path | None = None) -> d
         con.execute(
             """
             INSERT OR REPLACE INTO supervisor_inbox (
-                id, project_id, message, status, reply, created_at, answered_at
+                id, project_id, message, images_json, status, reply, created_at, answered_at
             ) VALUES (
-                :id, :project_id, :message, :status, :reply, :created_at, :answered_at
+                :id, :project_id, :message, :images_json, :status, :reply, :created_at, :answered_at
             )
             """,
             rec,
         )
-    return rec
+    out = dict(rec)
+    out["images"] = images
+    return out
 
 
 def list_supervisor_inbox(limit: int = 30, only_pending: bool = False, db_path: Path | None = None) -> list[dict[str, Any]]:
@@ -542,7 +557,15 @@ def list_supervisor_inbox(limit: int = 30, only_pending: bool = False, db_path: 
                 "SELECT * FROM supervisor_inbox ORDER BY created_at DESC LIMIT ?",
                 (limit,),
             ).fetchall()
-    return [dict(r) for r in rows]
+    out = []
+    for r in rows:
+        item = dict(r)
+        try:
+            item["images"] = json.loads(item.get("images_json") or "[]")
+        except ValueError:
+            item["images"] = []
+        out.append(item)
+    return out
 
 
 def resolve_supervisor_inbox(inbox_id: str, reply: str, db_path: Path | None = None) -> None:
