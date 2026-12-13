@@ -1209,6 +1209,7 @@ class SwarmHub:
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
+                limit=16 * 1024 * 1024,
                 env=env,
             )
             rt.process = proc
@@ -1217,10 +1218,24 @@ class SwarmHub:
                 await proc.stdin.drain()
                 proc.stdin.close()
 
+            async def _readline_unlimited(stream: asyncio.StreamReader) -> bytes:
+                buf = bytearray()
+                while True:
+                    try:
+                        chunk = await stream.readuntil(b"\n")
+                        buf.extend(chunk)
+                        return bytes(buf)
+                    except asyncio.IncompleteReadError as exc:
+                        buf.extend(exc.partial)
+                        return bytes(buf)
+                    except asyncio.LimitOverrunError as exc:
+                        chunk = await stream.readexactly(exc.consumed)
+                        buf.extend(chunk)
+
             async def read_stdout() -> None:
                 assert proc.stdout is not None
                 while True:
-                    line = await proc.stdout.readline()
+                    line = await _readline_unlimited(proc.stdout)
                     if not line:
                         break
                     raw = line.decode("utf-8", errors="replace").strip()
@@ -1243,7 +1258,7 @@ class SwarmHub:
             async def read_stderr() -> None:
                 assert proc.stderr is not None
                 while True:
-                    line = await proc.stderr.readline()
+                    line = await _readline_unlimited(proc.stderr)
                     if not line:
                         break
                     raw = line.decode("utf-8", errors="replace").strip()
