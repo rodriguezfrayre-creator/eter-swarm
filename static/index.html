@@ -7,8 +7,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/themes.css">
-  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/themes.css?v=3.2">
+  <link rel="stylesheet" href="/static/styles.css?v=3.2">
 </head>
 <body>
   <div class="app-shell">
@@ -330,6 +330,7 @@
                 <button class="slot-chip" type="button" data-doc="SPEC.md">SPEC.md</button>
                 <button class="slot-chip" type="button" data-doc="ARCHITECTURE.md">ARCHITECTURE.md</button>
                 <button class="slot-chip" type="button" data-doc="DECISIONS.md">DECISIONS.md</button>
+                <button class="slot-chip" type="button" data-doc="KNOWLEDGE.md">KNOWLEDGE.md (Fairy)</button>
               </div>
               <label class="toggle-row" style="padding:6px 12px;cursor:pointer;">
                 <span>Inyectar memoria a los agentes</span>
@@ -344,36 +345,80 @@
           </div>
         </section>
 
-        <!-- View 2.8: Odysseus Studio Chat (HSR bubbles + Compare x3 + Pin to DECISIONS.md) -->
+        <!-- View 2.8: Odysseus Studio Chat (Full-height spacious studio + Fairy Web & Knowledge Rail) -->
         <section id="view-chat" class="view-panel" aria-label="Chat Estudio del proyecto">
-          <div class="chat-shell">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-                <label class="field" style="flex-direction:row;align-items:center;gap:8px;">
-                  <span class="field-label">Destino:</span>
-                  <select id="chatTargetSelect" class="field-select" style="width:auto;">
-                    <option value="1">UNIT-01 · Astra Prime (Arquitecto)</option>
-                    <option value="3">UNIT-03 · Silver Core (Backend)</option>
-                    <option value="4">UNIT-04 · Stelle QA</option>
-                    <option value="6" selected>UNIT-06 · Fairy Local (RTX 3050 · $0)</option>
-                    <option value="1,3,6">Comparar ×3 (Astra + Sol + Fairy Local)</option>
-                  </select>
-                </label>
+          <div class="chat-studio-layout">
+            <div class="chat-shell">
+              <div class="chat-toolbar">
+                <div class="chat-toolbar-left">
+                  <label class="chat-ctrl-inline">
+                    <span class="field-label">Destino</span>
+                    <select id="chatTargetSelect" class="field-select" style="width:auto;">
+                      <option value="6" selected>UNIT-06 · Fairy Local (RTX 3050 · Web · $0)</option>
+                      <option value="1">UNIT-01 · Astra Prime (Arquitecto)</option>
+                      <option value="3">UNIT-03 · Silver Core (Backend)</option>
+                      <option value="4">UNIT-04 · Stelle QA</option>
+                      <option value="1,3,6">Comparar ×3 (Astra + Sol + Fairy)</option>
+                    </select>
+                  </label>
+                  <label class="chat-ctrl-inline">
+                    <span class="field-label">Web</span>
+                    <select id="chatWebMode" class="field-select" style="width:auto;">
+                      <option value="auto" selected>Auto (inteligente)</option>
+                      <option value="always">Siempre buscar</option>
+                      <option value="off">Solo local / offline</option>
+                    </select>
+                  </label>
+                  <label class="chat-toggle-pill" title="Guardar automáticamente en KNOWLEDGE.md cuando Fairy investiga en la web">
+                    <input id="chatAutoLearnChk" type="checkbox" checked>
+                    <span>Auto-aprender</span>
+                  </label>
+                </div>
+                <div class="chat-toolbar-right">
+                  <button id="clearChatBtn" class="btn btn-sm btn-ghost" type="button">Limpiar chat</button>
+                </div>
               </div>
-              <button id="clearChatBtn" class="btn btn-sm btn-ghost" type="button">Limpiar chat</button>
+
+              <div id="chatFeed" class="chat-feed"></div>
+
+              <div class="panel-box cream-panel chat-composer">
+                <textarea id="chatInput" class="field-textarea chat-textarea" rows="2" placeholder="Escribe a Fairy o al escuadrón... Enter envía · Shift+Enter nueva línea · /web <búsqueda> · /aprender <tema>"></textarea>
+                <div class="chat-composer-bar">
+                  <div class="chat-composer-hints">
+                    <button class="slot-chip chat-cmd-chip" type="button" data-insert-cmd="/web ">/web</button>
+                    <button class="slot-chip chat-cmd-chip" type="button" data-insert-cmd="/aprender ">/aprender</button>
+                    <label class="chat-resume-label">
+                      <input id="chatResumeChk" type="checkbox"> Continuar hilo previo
+                    </label>
+                  </div>
+                  <button id="chatSendBtn" class="btn btn-primary" type="button">Enviar</button>
+                </div>
+              </div>
             </div>
 
-            <div id="chatFeed" class="chat-feed"></div>
-
-            <div class="panel-box cream-panel" style="padding:16px;">
-              <textarea id="chatInput" class="field-textarea" rows="3" placeholder="Pregunta, debate arquitectura o compara respuestas entre unidades (Enter para enviar · Shift+Enter nueva línea)..."></textarea>
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-                <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
-                  <input id="chatResumeChk" type="checkbox"> Continuar hilo previo
-                </label>
-                <button id="chatSendBtn" class="btn btn-primary" type="button">Enviar al Chat</button>
+            <aside class="panel-box fairy-brain-rail" aria-label="Base de conocimiento de Fairy">
+              <div class="fairy-brain-head">
+                <div>
+                  <h3 class="panel-title" style="margin:0;">Cerebro de Fairy</h3>
+                  <p class="fairy-brain-sub">Web en vivo + <code>KNOWLEDGE.md</code></p>
+                </div>
+                <span id="knowledgeCountBadge" class="status-pill status-done">0 temas</span>
               </div>
-            </div>
+
+              <div class="fairy-learn-box">
+                <label class="field-label" for="learnTopicInput">Investigar y actualizar conocimiento</label>
+                <div class="fairy-learn-row">
+                  <input id="learnTopicInput" class="field-input" type="text" placeholder="Ej: Hyprland 0.50 novedades...">
+                  <button id="learnTopicBtn" class="btn btn-sm btn-primary" type="button">Aprender</button>
+                </div>
+              </div>
+
+              <div id="knowledgeList" class="knowledge-list"></div>
+
+              <div class="fairy-brain-foot">
+                <button id="openKnowledgeDocBtn" class="btn btn-sm btn-ghost" type="button" style="width:100%;">Ver / editar KNOWLEDGE.md</button>
+              </div>
+            </aside>
           </div>
         </section>
 
@@ -448,6 +493,6 @@ Tools:   swarm_status · swarm_dispatch · swarm_pipeline · swarm_diff · swarm
   </div>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=3.2"></script>
 </body>
 </html>

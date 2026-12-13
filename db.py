@@ -94,7 +94,18 @@ def init_db(db_path: Path | None = None, default_cwd: str | None = None) -> None
                 model TEXT DEFAULT '',
                 effort TEXT DEFAULT '',
                 content TEXT NOT NULL,
+                sources_json TEXT DEFAULT '[]',
+                learned_id TEXT DEFAULT '',
                 created_at REAL NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS knowledge_entries (
+                id TEXT PRIMARY KEY,
+                topic TEXT NOT NULL,
+                summary TEXT NOT NULL,
+                sources_json TEXT DEFAULT '[]',
+                tags TEXT DEFAULT '',
+                origin TEXT DEFAULT 'auto-web',
+                updated_at REAL NOT NULL
             );
             """
         )
@@ -106,6 +117,8 @@ def init_db(db_path: Path | None = None, default_cwd: str | None = None) -> None
             ("kanban_tasks", "project_id", "ALTER TABLE kanban_tasks ADD COLUMN project_id TEXT DEFAULT 'eter-swarm'"),
             ("kanban_tasks", "depends_on", "ALTER TABLE kanban_tasks ADD COLUMN depends_on TEXT DEFAULT ''"),
             ("pipelines", "project_id", "ALTER TABLE pipelines ADD COLUMN project_id TEXT DEFAULT 'eter-swarm'"),
+            ("chat_messages", "sources_json", "ALTER TABLE chat_messages ADD COLUMN sources_json TEXT DEFAULT '[]'"),
+            ("chat_messages", "learned_id", "ALTER TABLE chat_messages ADD COLUMN learned_id TEXT DEFAULT ''"),
         ):
             cols = {r["name"] for r in con.execute(f"PRAGMA table_info({tbl})").fetchall()}
             if col not in cols:
@@ -369,6 +382,7 @@ def list_pipelines(limit: int = 15, project_id: str | None = None, db_path: Path
 
 
 def add_chat_message(msg: dict[str, Any], db_path: Path | None = None) -> dict[str, Any]:
+    sources = msg.get("sources") or []
     rec = {
         "id": msg["id"],
         "project_id": msg.get("project_id", DEFAULT_PROJECT_ID),
@@ -377,20 +391,24 @@ def add_chat_message(msg: dict[str, Any], db_path: Path | None = None) -> dict[s
         "model": msg.get("model", ""),
         "effort": msg.get("effort", ""),
         "content": msg["content"],
+        "sources_json": json.dumps(sources, ensure_ascii=False),
+        "learned_id": msg.get("learned_id", ""),
         "created_at": msg.get("created_at", time.time()),
     }
     with _conn(db_path) as con:
         con.execute(
             """
             INSERT OR REPLACE INTO chat_messages (
-                id, project_id, role, slot_id, model, effort, content, created_at
+                id, project_id, role, slot_id, model, effort, content, sources_json, learned_id, created_at
             ) VALUES (
-                :id, :project_id, :role, :slot_id, :model, :effort, :content, :created_at
+                :id, :project_id, :role, :slot_id, :model, :effort, :content, :sources_json, :learned_id, :created_at
             )
             """,
             rec,
         )
-    return rec
+    out = dict(rec)
+    out["sources"] = sources
+    return out
 
 
 def list_chat_messages(project_id: str, limit: int = 80, db_path: Path | None = None) -> list[dict[str, Any]]:
@@ -399,10 +417,67 @@ def list_chat_messages(project_id: str, limit: int = 80, db_path: Path | None = 
             "SELECT * FROM chat_messages WHERE project_id = ? ORDER BY created_at ASC LIMIT ?",
             (project_id, limit),
         ).fetchall()
-    return [dict(r) for r in rows]
+    out = []
+    for r in rows:
+        item = dict(r)
+        try:
+            item["sources"] = json.loads(item.get("sources_json") or "[]")
+        except ValueError:
+            item["sources"] = []
+        out.append(item)
+    return out
 
 
 def clear_chat_messages(project_id: str, db_path: Path | None = None) -> None:
     with _conn(db_path) as con:
         con.execute("DELETE FROM chat_messages WHERE project_id = ?", (project_id,))
+
+
+def upsert_knowledge_entry(entry: dict[str, Any], db_path: Path | None = None) -> dict[str, Any]:
+    sources = entry.get("sources") or []
+    rec = {
+        "id": entry["id"],
+        "topic": (entry.get("topic") or "Conocimiento").strip()[:160],
+        "summary": (entry.get("summary") or "").strip()[:1800],
+        "sources_json": json.dumps(sources, ensure_ascii=False),
+        "tags": (entry.get("tags") or "").strip()[:160],
+        "origin": entry.get("origin", "auto-web"),
+        "updated_at": entry.get("updated_at", time.time()),
+    }
+    with _conn(db_path) as con:
+        con.execute(
+            """
+            INSERT OR REPLACE INTO knowledge_entries (
+                id, topic, summary, sources_json, tags, origin, updated_at
+            ) VALUES (
+                :id, :topic, :summary, :sources_json, :tags, :origin, :updated_at
+            )
+            """,
+            rec,
+        )
+    out = dict(rec)
+    out["sources"] = sources
+    return out
+
+
+def list_knowledge_entries(limit: int = 60, db_path: Path | None = None) -> list[dict[str, Any]]:
+    with _conn(db_path) as con:
+        rows = con.execute(
+            "SELECT * FROM knowledge_entries ORDER BY updated_at DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+    out = []
+    for r in rows:
+        item = dict(r)
+        try:
+            item["sources"] = json.loads(item.get("sources_json") or "[]")
+        except ValueError:
+            item["sources"] = []
+        out.append(item)
+    return out
+
+
+def delete_knowledge_entry(entry_id: str, db_path: Path | None = None) -> None:
+    with _conn(db_path) as con:
+        con.execute("DELETE FROM knowledge_entries WHERE id = ?", (entry_id,))
 

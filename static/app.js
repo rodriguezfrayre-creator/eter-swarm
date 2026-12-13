@@ -66,7 +66,14 @@
     chatFeed: document.getElementById("chatFeed"),
     chatInput: document.getElementById("chatInput"),
     chatTargetSelect: document.getElementById("chatTargetSelect"),
+    chatWebMode: document.getElementById("chatWebMode"),
+    chatAutoLearnChk: document.getElementById("chatAutoLearnChk"),
     chatResumeChk: document.getElementById("chatResumeChk"),
+    learnTopicInput: document.getElementById("learnTopicInput"),
+    learnTopicBtn: document.getElementById("learnTopicBtn"),
+    knowledgeList: document.getElementById("knowledgeList"),
+    knowledgeCountBadge: document.getElementById("knowledgeCountBadge"),
+    openKnowledgeDocBtn: document.getElementById("openKnowledgeDocBtn"),
     compareGrid: document.getElementById("compareGrid"),
     focusSlotTabs: document.getElementById("focusSlotTabs"),
     focusSplitContainer: document.getElementById("focusSplitContainer"),
@@ -1114,13 +1121,151 @@
     });
   }
 
+  function renderMarkdown(raw) {
+    if (!raw) return "";
+    const text = String(raw);
+    const codeBlocks = [];
+    const withPlaceholders = text.replace(/```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g, (_, lang, code) => {
+      const idx = codeBlocks.length;
+      codeBlocks.push(`<pre><code>${escapeHtml(code.replace(/\n$/, ""))}</code></pre>`);
+      return `\u0000CODEBLOCK_${idx}\u0000`;
+    });
+
+    const formatInline = (line) => {
+      let s = escapeHtml(line);
+      s = s.replace(/`([^`\n]+)`/g, "<code>$1</code>");
+      s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+      s = s.replace(/(^|[^\*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
+      s = s.replace(
+        /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
+        '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>'
+      );
+      s = s.replace(
+        /(^|[\s(>])(https?:\/\/[^\s<)]+)/g,
+        '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>'
+      );
+      return s;
+    };
+
+    const lines = withPlaceholders.split("\n");
+    const htmlParts = [];
+    let inUl = false;
+    let inOl = false;
+
+    const closeLists = () => {
+      if (inUl) {
+        htmlParts.push("</ul>");
+        inUl = false;
+      }
+      if (inOl) {
+        htmlParts.push("</ol>");
+        inOl = false;
+      }
+    };
+
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed) {
+        closeLists();
+        continue;
+      }
+      const cbMatch = trimmed.match(/^\u0000CODEBLOCK_(\d+)\u0000$/);
+      if (cbMatch) {
+        closeLists();
+        htmlParts.push(codeBlocks[Number(cbMatch[1])] || "");
+        continue;
+      }
+      const ulMatch = trimmed.match(/^[-*•]\s+(.+)$/);
+      if (ulMatch) {
+        if (inOl) {
+          htmlParts.push("</ol>");
+          inOl = false;
+        }
+        if (!inUl) {
+          htmlParts.push("<ul>");
+          inUl = true;
+        }
+        htmlParts.push(`<li>${formatInline(ulMatch[1])}</li>`);
+        continue;
+      }
+      const olMatch = trimmed.match(/^\d+[.)]\s+(.+)$/);
+      if (olMatch) {
+        if (inUl) {
+          htmlParts.push("</ul>");
+          inUl = false;
+        }
+        if (!inOl) {
+          htmlParts.push("<ol>");
+          inOl = true;
+        }
+        htmlParts.push(`<li>${formatInline(olMatch[1])}</li>`);
+        continue;
+      }
+      closeLists();
+      const hMatch = trimmed.match(/^#{1,4}\s+(.+)$/);
+      if (hMatch) {
+        htmlParts.push(`<p><strong>${formatInline(hMatch[1])}</strong></p>`);
+      } else {
+        htmlParts.push(`<p>${formatInline(trimmed)}</p>`);
+      }
+    }
+    closeLists();
+    return htmlParts.join("");
+  }
+
+  function renderKnowledge() {
+    if (!state.data || !els.knowledgeList) return;
+    const entries = state.data.knowledge || [];
+    if (els.knowledgeCountBadge) {
+      els.knowledgeCountBadge.textContent = `${entries.length} ${entries.length === 1 ? "tema" : "temas"}`;
+    }
+    if (!entries.length) {
+      els.knowledgeList.innerHTML = `<div style="font-size:12px;color:var(--text-muted);padding:12px 4px;line-height:1.5;">Fairy aún no ha guardado temas nuevos. Pregunta algo actual, usa <code>/web</code> o <code>/aprender</code>, o escribe un tema arriba.</div>`;
+      return;
+    }
+    els.knowledgeList.innerHTML = entries
+      .map((item) => {
+        const dt = item.updated_at ? new Date(item.updated_at * 1000).toLocaleDateString() : "";
+        const srcCount = (item.sources || []).length;
+        return `
+          <article class="knowledge-card">
+            <div class="knowledge-card-head">
+              <div class="knowledge-card-title">${escapeHtml(item.topic)}</div>
+              <button class="btn btn-sm btn-ghost" type="button" data-del-knowledge="${escapeHtml(item.id)}" aria-label="Eliminar conocimiento" style="padding:1px 7px;font-size:11px;">×</button>
+            </div>
+            <div class="knowledge-card-summary">${escapeHtml(item.summary || "")}</div>
+            <div class="knowledge-card-meta">
+              <span>${escapeHtml(dt)} · ${escapeHtml(item.origin || "web")}</span>
+              <span>${srcCount ? `${srcCount} fuentes` : "local"}</span>
+            </div>
+          </article>`;
+      })
+      .join("");
+
+    els.knowledgeList.querySelectorAll("[data-del-knowledge]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        await api(`/api/knowledge/${btn.dataset.delKnowledge}`, { method: "DELETE" });
+        showToast("Entrada eliminada de KNOWLEDGE.md");
+      });
+    });
+  }
+
   function renderChat() {
     if (!state.data || !els.chatFeed) return;
     const msgs = state.data.chat_messages || [];
     const runningSlots = (state.data.slots || []).filter((s) => s.runtime?.status === "running");
 
     if (!msgs.length && !runningSlots.length) {
-      els.chatFeed.innerHTML = `<div style="color:var(--text-muted);text-align:center;padding:40px 12px;">Inicia una conversación del proyecto o elige <strong>Comparar ×3</strong> para contrastar a Astra, Sol y Fairy Local ($0).</div>`;
+      els.chatFeed.innerHTML = `
+        <div class="chat-empty-state">
+          <h3 class="chat-empty-title">Chat Estudio · Fairy Web &amp; Escuadrón</h3>
+          <p style="margin:0;font-size:13.5px;line-height:1.6;">
+            Conversa con <strong>UNIT-06 · Fairy Local</strong> (RTX 3050 · $0 · con búsqueda web en vivo y memoria <code>KNOWLEDGE.md</code>) o selecciona <strong>Comparar ×3</strong> para contrastar a Astra, Sol y Fairy en paralelo.
+          </p>
+          <p style="margin:0;font-size:12px;color:var(--text-muted);">
+            Atajos: <code>Enter</code> envía · <code>Shift+Enter</code> nueva línea · <code>/web &lt;consulta&gt;</code> fuerza búsqueda · <code>/aprender &lt;tema&gt;</code> investiga y guarda conocimiento.
+          </p>
+        </div>`;
       return;
     }
 
@@ -1131,16 +1276,31 @@
         const header = isUser
           ? "Tú (Eter)"
           : `${slot ? `${slot.code} · ${slot.name}` : `Slot ${m.slot_id}`} ${m.model ? `(${m.model})` : ""}`;
+        const sources = Array.isArray(m.sources) ? m.sources : [];
+        const sourcesHtml = sources.length
+          ? `<div class="chat-sources-strip">${sources
+              .map(
+                (src, idx) =>
+                  `<a class="chat-source-link" href="${escapeHtml(src.url || "#")}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(src.title || src.url || "")}">[${idx + 1}] ${escapeHtml(src.title || src.url || "Fuente")}</a>`
+              )
+              .join("")}</div>`
+          : "";
         return `
           <article class="chat-bubble ${isUser ? "is-user" : ""}">
             <div class="chat-bubble-meta">
-              <strong style="color:${isUser ? "inherit" : "var(--accent-2)"};">${escapeHtml(header)}</strong>
-              <div style="display:flex;gap:8px;align-items:center;">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <strong style="color:${isUser ? "inherit" : "var(--accent-2)"};">${escapeHtml(header)}</strong>
+                ${sources.length ? `<span class="status-pill status-done">Web · ${sources.length} fuentes</span>` : ""}
+                ${m.learned_id ? `<span class="status-pill status-running">Conocimiento actualizado</span>` : ""}
+              </div>
+              <div class="chat-bubble-actions">
                 <span>${new Date((m.created_at || 0) * 1000).toLocaleTimeString()}</span>
+                ${!isUser ? `<button class="btn btn-sm btn-ghost" type="button" data-learn-msg="${escapeHtml(m.id)}" style="padding:2px 8px;font-size:11px;">Guardar conocimiento</button>` : ""}
                 ${!isUser ? `<button class="btn btn-sm btn-ghost" type="button" data-pin-msg="${escapeHtml(m.id)}" style="padding:2px 8px;font-size:11px;">Fijar en DECISIONS.md</button>` : ""}
               </div>
             </div>
-            <div class="chat-bubble-body">${escapeHtml(m.content || "")}</div>
+            <div class="chat-bubble-body">${renderMarkdown(m.content || "")}</div>
+            ${sourcesHtml}
           </article>`;
       })
       .join("");
@@ -1148,17 +1308,20 @@
     const liveHtml = runningSlots
       .map((s) => {
         const rt = s.runtime || {};
-        const assistantText = (rt.events || [])
+        const events = rt.events || [];
+        const assistantText = events
           .filter((e) => e.kind === "assistant")
           .map((e) => e.text || "")
           .join("");
+        const lastTool = [...events].reverse().find((e) => e.kind === "tool");
         return `
           <article class="chat-bubble" data-live-chat-slot="${s.id}" style="border-style:dashed;">
             <div class="chat-bubble-meta">
               <strong style="color:var(--accent-2);">${escapeHtml(s.code)} · ${escapeHtml(s.name)} (${escapeHtml(rt.active_model || "auto")})</strong>
               <span class="status-pill status-running">Respondiendo en vivo...</span>
             </div>
-            <div class="chat-bubble-body" data-live-chat-body="${s.id}">${escapeHtml(assistantText || "Pensando...")}</div>
+            ${lastTool ? `<div class="chat-live-status" data-live-chat-tool="${s.id}">${escapeHtml(lastTool.text || "")}</div>` : `<div class="chat-live-status" data-live-chat-tool="${s.id}" style="display:none;"></div>`}
+            <div class="chat-bubble-body" data-live-chat-body="${s.id}">${assistantText ? renderMarkdown(assistantText) : "<p>Pensando...</p>"}</div>
           </article>`;
       })
       .join("");
@@ -1177,6 +1340,25 @@
         showToast("Guardado en DECISIONS.md del proyecto");
       });
     });
+
+    els.chatFeed.querySelectorAll("[data-learn-msg]").forEach((b) => {
+      b.addEventListener("click", async () => {
+        const msg = msgs.find((x) => x.id === b.dataset.learnMsg);
+        if (!msg) return;
+        const firstLine = (msg.content || "").split("\n")[0].replace(/[#*`]/g, "").trim().slice(0, 90) || "Conocimiento de chat";
+        await api("/api/knowledge", {
+          method: "POST",
+          body: JSON.stringify({
+            topic: firstLine,
+            summary: msg.content,
+            sources: msg.sources || [],
+            tags: "chat,fairy",
+            origin: "user-pin",
+          }),
+        });
+        showToast("Guardado en Cerebro de Fairy (KNOWLEDGE.md)");
+      });
+    });
   }
 
   function renderAll() {
@@ -1190,6 +1372,7 @@
     renderMissionComposer();
     renderKanban();
     renderChat();
+    renderKnowledge();
     renderCompare();
     renderHistory();
   }
@@ -1233,15 +1416,24 @@
         if (slot) {
           slot.runtime.events = slot.runtime.events || [];
           slot.runtime.events.push(msg.event);
-          if (state.view === "chat" && msg.event.kind === "assistant") {
-            const liveBody = document.querySelector(`[data-live-chat-body="${msg.slot_id}"]`);
-            if (liveBody) {
-              const allTxt = slot.runtime.events
-                .filter((e) => e.kind === "assistant")
-                .map((e) => e.text || "")
-                .join("");
-              liveBody.textContent = allTxt || "Pensando...";
-              if (els.chatFeed) els.chatFeed.scrollTop = els.chatFeed.scrollHeight;
+          if (state.view === "chat") {
+            if (msg.event.kind === "tool") {
+              const liveTool = document.querySelector(`[data-live-chat-tool="${msg.slot_id}"]`);
+              if (liveTool) {
+                liveTool.textContent = msg.event.text || "";
+                liveTool.style.display = "block";
+              }
+            }
+            if (msg.event.kind === "assistant") {
+              const liveBody = document.querySelector(`[data-live-chat-body="${msg.slot_id}"]`);
+              if (liveBody) {
+                const allTxt = slot.runtime.events
+                  .filter((e) => e.kind === "assistant")
+                  .map((e) => e.text || "")
+                  .join("");
+                liveBody.innerHTML = allTxt ? renderMarkdown(allTxt) : "<p>Pensando...</p>";
+                if (els.chatFeed) els.chatFeed.scrollTop = els.chatFeed.scrollHeight;
+              }
             }
           }
           const targets = [document.querySelector(`[data-console-slot="${msg.slot_id}"]`)];
@@ -1448,16 +1640,31 @@
     showToast(els.injectContextToggle.checked ? "Memoria inyectada a las 6 unidades" : "Inyección de memoria pausada");
   });
 
-  // Phase 3: Chat Estudio listeners
+  // Phase 3+: Chat Estudio & Fairy Brain listeners
+  function autoResizeChatInput() {
+    if (!els.chatInput) return;
+    els.chatInput.style.height = "auto";
+    els.chatInput.style.height = `${Math.min(180, Math.max(54, els.chatInput.scrollHeight))}px`;
+  }
+
   async function sendStudioChat() {
     const message = els.chatInput.value.trim();
     if (!message) return;
     const slots = els.chatTargetSelect.value.split(",").map((n) => Number(n.trim())).filter(Boolean);
+    const web_mode = els.chatWebMode ? els.chatWebMode.value : "auto";
+    const auto_learn = els.chatAutoLearnChk ? Boolean(els.chatAutoLearnChk.checked) : true;
     els.chatInput.value = "";
+    autoResizeChatInput();
     try {
       await api("/api/chat", {
         method: "POST",
-        body: JSON.stringify({ message, slots, resume: Boolean(els.chatResumeChk && els.chatResumeChk.checked) }),
+        body: JSON.stringify({
+          message,
+          slots,
+          resume: Boolean(els.chatResumeChk && els.chatResumeChk.checked),
+          web_mode,
+          auto_learn,
+        }),
       });
       showToast(`Enviado a ${slots.length > 1 ? `Comparar ×${slots.length}` : `Slot ${slots[0]}`}`);
     } catch (err) {
@@ -1465,16 +1672,65 @@
     }
   }
   document.getElementById("chatSendBtn").addEventListener("click", sendStudioChat);
+  els.chatInput.addEventListener("input", autoResizeChatInput);
   els.chatInput.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       sendStudioChat();
     }
+  });
+  document.querySelectorAll("[data-insert-cmd]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const prefix = btn.dataset.insertCmd || "";
+      if (!els.chatInput.value.startsWith(prefix)) {
+        els.chatInput.value = prefix + els.chatInput.value;
+      }
+      els.chatInput.focus();
+      autoResizeChatInput();
+    });
   });
   document.getElementById("clearChatBtn").addEventListener("click", async () => {
     await api("/api/chat", { method: "DELETE" });
     showToast("Chat del proyecto limpiado");
   });
+
+  async function runLearnTopic() {
+    const topic = (els.learnTopicInput?.value || "").trim();
+    if (!topic) return showToast("Escribe un tema para que Fairy investigue");
+    const btn = els.learnTopicBtn;
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Buscando...";
+    }
+    try {
+      await api("/api/knowledge/learn", { method: "POST", body: JSON.stringify({ topic }) });
+      els.learnTopicInput.value = "";
+      showToast(`Fairy actualizó su conocimiento sobre "${topic}"`);
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "Aprender";
+      }
+    }
+  }
+  if (els.learnTopicBtn) els.learnTopicBtn.addEventListener("click", runLearnTopic);
+  if (els.learnTopicInput) {
+    els.learnTopicInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.isComposing) {
+        e.preventDefault();
+        runLearnTopic();
+      }
+    });
+  }
+  if (els.openKnowledgeDocBtn) {
+    els.openKnowledgeDocBtn.addEventListener("click", () => {
+      state.activeDoc = "KNOWLEDGE.md";
+      switchView("docs");
+      renderProjectsAndDocs();
+    });
+  }
 
   // Phase 3: Theme Studio listeners
   const tsAccent = document.getElementById("tsAccent");

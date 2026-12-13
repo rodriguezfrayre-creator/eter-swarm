@@ -6,6 +6,7 @@ from typing import Any
 
 CONFIG_ROOT = Path.home() / ".config" / "eter-swarm"
 GLOBAL_CONTEXT_FILE = CONFIG_ROOT / "CONTEXTO_ETER.md"
+KNOWLEDGE_FILE = CONFIG_ROOT / "KNOWLEDGE.md"
 PROJECTS_DOCS_DIR = CONFIG_ROOT / "projects"
 
 PROJECT_DOC_NAMES = ("SPEC.md", "ARCHITECTURE.md", "DECISIONS.md")
@@ -33,6 +34,12 @@ def ensure_global_context() -> Path:
     CONFIG_ROOT.mkdir(parents=True, exist_ok=True)
     if not GLOBAL_CONTEXT_FILE.exists():
         GLOBAL_CONTEXT_FILE.write_text(DEFAULT_GLOBAL_CONTEXT, encoding="utf-8")
+    if not KNOWLEDGE_FILE.exists():
+        KNOWLEDGE_FILE.write_text(
+            "# Base de Conocimiento Actualizada de Fairy (`KNOWLEDGE.md`)\n\n"
+            "> Memoria viva de `UNIT-06 · Fairy Local`. Se actualiza automáticamente cuando investiga en la web o con `/aprender <tema>`.\n",
+            encoding="utf-8",
+        )
     return GLOBAL_CONTEXT_FILE
 
 
@@ -49,7 +56,10 @@ def project_docs_dir(project_id: str) -> Path:
 def read_all_docs(project_id: str) -> dict[str, str]:
     ensure_global_context()
     pdir = project_docs_dir(project_id)
-    out = {"CONTEXTO_ETER.md": GLOBAL_CONTEXT_FILE.read_text(encoding="utf-8")}
+    out = {
+        "CONTEXTO_ETER.md": GLOBAL_CONTEXT_FILE.read_text(encoding="utf-8"),
+        "KNOWLEDGE.md": KNOWLEDGE_FILE.read_text(encoding="utf-8"),
+    }
     for name in PROJECT_DOC_NAMES:
         out[name] = (pdir / name).read_text(encoding="utf-8")
     return out
@@ -59,6 +69,9 @@ def write_doc(project_id: str, doc_name: str, content: str) -> dict[str, Any]:
     ensure_global_context()
     if doc_name == "CONTEXTO_ETER.md":
         GLOBAL_CONTEXT_FILE.write_text(content, encoding="utf-8")
+        return {"ok": True, "doc": doc_name, "bytes": len(content.encode("utf-8"))}
+    if doc_name == "KNOWLEDGE.md":
+        KNOWLEDGE_FILE.write_text(content, encoding="utf-8")
         return {"ok": True, "doc": doc_name, "bytes": len(content.encode("utf-8"))}
     if doc_name not in PROJECT_DOC_NAMES:
         raise ValueError(f"Documento no permitido: {doc_name}")

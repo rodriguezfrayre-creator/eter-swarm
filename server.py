@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -32,6 +32,7 @@ import docs_ops
 import git_ops
 import ollama_ops
 import preview_ops
+import web_ops
 
 APP_DIR = Path(__file__).resolve().parent
 STATIC_DIR = APP_DIR / "static"
@@ -482,6 +483,8 @@ class SlotRuntime:
     finished_at: float | None = None
     exit_code: int | None = None
     last_message: str = ""
+    web_sources: list[dict[str, str]] = field(default_factory=list)
+    learned_entry_id: str = ""
     events: list[dict[str, Any]] = field(default_factory=list)
     process: asyncio.subprocess.Process | None = None
     done_event: asyncio.Event | None = None
@@ -515,6 +518,8 @@ class SlotRuntime:
             "finished_at": self.finished_at,
             "exit_code": self.exit_code,
             "last_message": self.last_message,
+            "web_sources": self.web_sources,
+            "learned_entry_id": self.learned_entry_id,
             "events": self.events[-120:],
             "auth": self.auth,
         }
@@ -648,6 +653,7 @@ class SwarmHub:
             "kanban": db.list_kanban(project_id=pid),
             "pipelines": db.list_pipelines(15, project_id=pid),
             "chat_messages": db.list_chat_messages(pid, 80),
+            "knowledge": db.list_knowledge_entries(40),
             "previews": self.previews.status_all(),
             "game_mode": ollama_ops.is_game_mode_active(),
             "codex_bin": CODEX_BIN,
@@ -670,6 +676,9 @@ class SwarmHub:
         allow_failover: bool = True,
         mission_id: str | None = None,
         kanban_id: str | None = None,
+        web_mode: str = "auto",
+        auto_learn: bool = True,
+        raw_user_query: str = "",
     ) -> dict[str, Any]:
         scfg = self.get_slot_cfg(slot_id)
         rt = self.runtimes[slot_id]
@@ -747,6 +756,8 @@ class SwarmHub:
         rt.finished_at = None
         rt.exit_code = None
         rt.last_message = ""
+        rt.web_sources = []
+        rt.learned_entry_id = ""
         rt.done_event = asyncio.Event()
         rt.events = [
             {
@@ -772,7 +783,19 @@ class SwarmHub:
 
         await self.broadcast({"type": "slot_update", "slot": rt.to_public()})
         if scfg.get("provider") == "ollama":
-            asyncio.create_task(self._run_ollama(rt, scfg, effective_prompt, eff_cwd, chosen_model, proj["id"]))
+            asyncio.create_task(
+                self._run_ollama(
+                    rt,
+                    scfg,
+                    effective_prompt,
+                    eff_cwd,
+                    chosen_model,
+                    proj["id"],
+                    web_mode=web_mode,
+                    auto_learn=auto_learn,
+                    raw_user_query=raw_user_query or prompt,
+                )
+            )
         else:
             asyncio.create_task(
                 self._run_codex(
@@ -798,13 +821,61 @@ class SwarmHub:
         eff_cwd: Path,
         model: str,
         project_id: str,
+        web_mode: str = "auto",
+        auto_learn: bool = True,
+        raw_user_query: str = "",
     ) -> None:
         loop = asyncio.get_running_loop()
         q: asyncio.Queue[tuple[str, dict[str, int] | None] | None] = asyncio.Queue()
 
+        # 1. Recall relevant persistent knowledge & optionally search live Web
+        query_for_tools = (raw_user_query or prompt).strip()
+        all_knowledge = db.list_knowledge_entries(60)
+        recalled = web_ops.recall_knowledge(all_knowledge, query_for_tools, limit=4)
+
+        do_search, search_q, force_learn = web_ops.should_search_web(query_for_tools, web_mode=web_mode)
+        web_sources: list[dict[str, str]] = []
+        if do_search:
+            ev = {"ts": time.time(), "kind": "tool", "text": f"Buscando en la web: «{search_q[:100]}»..."}
+            rt.events.append(ev)
+            await self.broadcast({"type": "slot_event", "slot_id": rt.slot_id, "event": ev})
+            web_ctx = await loop.run_in_executor(None, web_ops.gather_web_context, query_for_tools, web_mode, 5)
+            web_sources = web_ctx.get("sources") or []
+            rt.web_sources = web_sources
+            force_learn = force_learn or bool(web_ctx.get("force_learn"))
+            ev2 = {
+                "ts": time.time(),
+                "kind": "tool",
+                "text": (
+                    f"Web: {len(web_sources)} fuente(s) consultada(s) · sintetizando respuesta..."
+                    if web_sources
+                    else "Web: sin resultados directos · respondiendo con memoria local"
+                ),
+            }
+            rt.events.append(ev2)
+            await self.broadcast({"type": "slot_event", "slot_id": rt.slot_id, "event": ev2})
+
+        grounding = web_ops.format_fairy_grounding(recalled, web_sources)
+        sys_prompt = (
+            "Eres UNIT-06 · Fairy Local, asistente técnico local rápido corriendo en Ollama (RTX 3050) "
+            "bajo el Supervisor Antigravity dentro de .eter Swarm. Responde en español, claro, preciso y bien estructurado en Markdown.\n"
+            "Tienes acceso a búsqueda web en vivo y a una base de conocimiento persistente (`KNOWLEDGE.md`). "
+            "Si recibes resultados web, prioriza esos datos actualizados sobre tu entrenamiento antiguo y cita las fuentes con [1], [2], etc.\n\n"
+            f"{grounding}"
+        )
+
+        # Strip explicit slash prefix from prompt sent to LLM
+        _, clean_user_prompt = web_ops.parse_chat_command(prompt)
+        final_prompt = clean_user_prompt or prompt
+
         def worker() -> None:
             try:
-                for piece, usage in ollama_ops.stream_ollama_chat(model=model, prompt=prompt, cwd=str(eff_cwd)):
+                for piece, usage in ollama_ops.stream_ollama_chat(
+                    model=model,
+                    prompt=final_prompt,
+                    system_prompt=sys_prompt,
+                    cwd=str(eff_cwd),
+                ):
                     loop.call_soon_threadsafe(q.put_nowait, (piece, usage))
             except Exception as exc:
                 loop.call_soon_threadsafe(q.put_nowait, (f"__ERR__:{exc}", None))
@@ -830,7 +901,7 @@ class SwarmHub:
                 if piece:
                     chunks.append(piece)
                     buf += piece
-                    if "\n" in buf or len(buf) >= 120:
+                    if "\n" in buf or len(buf) >= 48:
                         ev = {"ts": time.time(), "kind": "assistant", "text": buf}
                         rt.events.append(ev)
                         await self.broadcast({"type": "slot_event", "slot_id": rt.slot_id, "event": ev})
@@ -846,6 +917,23 @@ class SwarmHub:
             if rt.status not in ("error", "stopped"):
                 rt.status = "done"
                 rt.exit_code = 0
+                # 2. Self-update Fairy's persistent knowledge base when web research succeeded
+                if rt.last_message and ((web_sources and auto_learn) or force_learn):
+                    topic_label = (search_q or query_for_tools)[:110].strip()
+                    entry = db.upsert_knowledge_entry(
+                        {
+                            "id": uuid.uuid4().hex[:10],
+                            "topic": topic_label,
+                            "summary": rt.last_message[:1400],
+                            "sources": web_sources[:5],
+                            "tags": "web,fairy" if web_sources else "memoria,fairy",
+                            "origin": "learn-cmd" if force_learn else "auto-web",
+                        }
+                    )
+                    rt.learned_entry_id = entry["id"]
+                    web_ops.sync_knowledge_markdown(db.list_knowledge_entries(80), docs_ops.KNOWLEDGE_FILE)
+                    ev_k = {"ts": time.time(), "kind": "system", "text": f"Conocimiento de Fairy actualizado: «{topic_label[:64]}»"}
+                    rt.events.append(ev_k)
                 ev = {
                     "ts": time.time(),
                     "kind": "system",
@@ -1347,6 +1435,16 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title=".eter Swarm Mission Control — Phase 3 Studio", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def _no_stale_static_cache(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path == "/" or request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    return response
+
+
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
@@ -1439,6 +1537,20 @@ class ChatReq(BaseModel):
     slots: list[int] = Field(default_factory=lambda: [1])
     resume: bool = False
     images: list[str] = Field(default_factory=list)
+    web_mode: str = "auto"
+    auto_learn: bool = True
+
+
+class KnowledgeCreateReq(BaseModel):
+    topic: str = Field(..., min_length=1)
+    summary: str = Field(..., min_length=1)
+    sources: list[dict[str, str]] = Field(default_factory=list)
+    tags: str = "manual"
+    origin: str = "user-pin"
+
+
+class KnowledgeLearnReq(BaseModel):
+    topic: str = Field(..., min_length=2)
 
 
 class PinDecisionReq(BaseModel):
@@ -1615,6 +1727,9 @@ async def api_chat_send(req: ChatReq) -> dict[str, Any]:
                 images=req.images,
                 sandbox="read-only",
                 auto_route=True,
+                web_mode=req.web_mode,
+                auto_learn=req.auto_learn,
+                raw_user_query=req.message.strip(),
             )
             launched.append(r)
 
@@ -1632,6 +1747,8 @@ async def api_chat_send(req: ChatReq) -> dict[str, Any]:
                         "model": rt.active_model,
                         "effort": rt.active_effort,
                         "content": text,
+                        "sources": rt.web_sources,
+                        "learned_id": rt.learned_entry_id,
                     }
                 )
                 await hub.broadcast({"type": "state", "state": hub.snapshot()})
@@ -1651,6 +1768,87 @@ async def api_chat_send(req: ChatReq) -> dict[str, Any]:
             )
             await hub.broadcast({"type": "state", "state": hub.snapshot()})
     return {"ok": True, "user_message": user_msg, "launched": launched, "errors": errors}
+
+
+@app.get("/api/knowledge")
+async def api_knowledge_list() -> dict[str, Any]:
+    return {"entries": db.list_knowledge_entries(60)}
+
+
+@app.post("/api/knowledge")
+async def api_knowledge_add(req: KnowledgeCreateReq) -> dict[str, Any]:
+    entry = db.upsert_knowledge_entry(
+        {
+            "id": uuid.uuid4().hex[:10],
+            "topic": req.topic,
+            "summary": req.summary,
+            "sources": req.sources,
+            "tags": req.tags,
+            "origin": req.origin,
+        }
+    )
+    web_ops.sync_knowledge_markdown(db.list_knowledge_entries(80), docs_ops.KNOWLEDGE_FILE)
+    await hub.broadcast({"type": "state", "state": hub.snapshot()})
+    return {"ok": True, "entry": entry}
+
+
+@app.post("/api/knowledge/learn")
+async def api_knowledge_learn(req: KnowledgeLearnReq) -> dict[str, Any]:
+    """One-click web research + synthesize + persist into Fairy's knowledge base."""
+    topic = req.topic.strip()
+    loop = asyncio.get_running_loop()
+    web_ctx = await loop.run_in_executor(None, web_ops.gather_web_context, topic, "always", 5)
+    sources = web_ctx.get("sources") or []
+    if not sources:
+        raise HTTPException(status_code=502, detail="No se encontraron fuentes web para ese tema.")
+
+    grounding = web_ops.format_fairy_grounding([], sources)
+    summary_text = ""
+    if not ollama_ops.is_game_mode_active():
+        models = ollama_ops.list_local_models()
+        if models:
+            model_name = models[0]["slug"]
+            def _synth() -> str:
+                buf = []
+                for piece, _ in ollama_ops.stream_ollama_chat(
+                    model=model_name,
+                    prompt=(
+                        f"Sintetiza en español (4-6 viñetas concretas, con datos, versiones y fechas reales) "
+                        f"lo más importante y actualizado sobre: {topic}. Cita fuentes como [1], [2]."
+                    ),
+                    system_prompt=f"Eres Fairy Local actualizando tu base de conocimiento.\n\n{grounding}",
+                ):
+                    if piece:
+                        buf.append(piece)
+                return "".join(buf).strip()
+            try:
+                summary_text = await loop.run_in_executor(None, _synth)
+            except Exception:
+                summary_text = ""
+    if not summary_text:
+        summary_text = "\n".join(f"- **{s['title']}**: {s['snippet']} ({s['url']})" for s in sources[:4])
+
+    entry = db.upsert_knowledge_entry(
+        {
+            "id": uuid.uuid4().hex[:10],
+            "topic": topic[:120],
+            "summary": summary_text[:1500],
+            "sources": sources[:5],
+            "tags": "web,learn,fairy",
+            "origin": "learn-web",
+        }
+    )
+    web_ops.sync_knowledge_markdown(db.list_knowledge_entries(80), docs_ops.KNOWLEDGE_FILE)
+    await hub.broadcast({"type": "state", "state": hub.snapshot()})
+    return {"ok": True, "entry": entry}
+
+
+@app.delete("/api/knowledge/{entry_id}")
+async def api_knowledge_delete(entry_id: str) -> dict[str, Any]:
+    db.delete_knowledge_entry(entry_id)
+    web_ops.sync_knowledge_markdown(db.list_knowledge_entries(80), docs_ops.KNOWLEDGE_FILE)
+    await hub.broadcast({"type": "state", "state": hub.snapshot()})
+    return {"ok": True}
 
 
 @app.post("/api/chat/pin-decision")
