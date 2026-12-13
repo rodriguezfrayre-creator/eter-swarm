@@ -32,6 +32,7 @@ import db
 import docs_ops
 import git_ops
 import ollama_ops
+import opencode_ops
 import pdf_ops
 import preview_ops
 import web_ops
@@ -132,13 +133,26 @@ DEFAULT_SLOTS = [
         "sandbox": "workspace-write",
         "reserved": False,
     },
+    {
+        "id": 7,
+        "code": "UNIT-07",
+        "name": "OpenCode Go",
+        "role": "Multi-Modelo Cloud · OpenCode Go",
+        "specialty": "coding",
+        "provider": "opencode",
+        "accent": "#38bdf8",
+        "model": "opencode-go/deepseek-v4-pro",
+        "effort": "medium",
+        "sandbox": "workspace-write",
+        "reserved": False,
+    },
 ]
 
-SPECIALTY_DEFAULTS = {1: "architecture", 2: "visual", 3: "coding", 4: "audit", 5: "ops", 6: "local"}
-HANDLE_DEFAULTS = {1: "astra", 2: "hoshimi", 3: "silver", 4: "stelle", 5: "blade", 6: "fairy"}
+SPECIALTY_DEFAULTS = {1: "architecture", 2: "visual", 3: "coding", 4: "audit", 5: "ops", 6: "local", 7: "coding"}
+HANDLE_DEFAULTS = {1: "astra", 2: "hoshimi", 3: "silver", 4: "stelle", 5: "blade", 6: "fairy", 7: "opencode"}
 DEFAULT_BRANDING = {
     "app_name": ".eter Swarm",
-    "app_subtitle": "Supervisor · 5 Cloud + 1 Local",
+    "app_subtitle": "5 Codex · Go · 1 Local",
     "user_name": "Eter",
     "supervisor_name": "Antigravity",
     "supervisor_handle": "antigravity",
@@ -150,6 +164,8 @@ def read_slot_quota(slot_cfg: dict[str, Any]) -> dict[str, Any]:
     """Read real 5h/7d rate-limit quota remaining from latest Codex session JSONL (0 tokens, cached)."""
     if slot_cfg.get("provider") == "ollama":
         return {"available": True, "unlimited": True, "primary_free": 100.0, "secondary_free": 100.0, "label": "∞ Local ($0)"}
+    if slot_cfg.get("provider") == "opencode":
+        return {"available": True, "unlimited": True, "plan": "opencode-go", "primary_free": 100.0, "secondary_free": 100.0, "label": "OpenCode Go"}
 
     sid = int(slot_cfg["id"])
     pdir = profile_dir(sid)
@@ -232,9 +248,12 @@ def load_config() -> dict[str, Any]:
                     if "handle" not in s or not str(s.get("handle") or "").strip():
                         s["handle"] = HANDLE_DEFAULTS.get(s.get("id"), f"unit{s.get('id')}")
                         changed = True
-                # Automatically migrate existing v2 configs to include UNIT-06 Fairy Local
+                # Automatically migrate existing configs to include UNIT-06 Fairy Local & UNIT-07 OpenCode Go
                 if 6 not in existing_ids:
-                    data["slots"].append(dict(DEFAULT_SLOTS[5]))
+                    data["slots"].append({**DEFAULT_SLOTS[5], "handle": HANDLE_DEFAULTS[6]})
+                    changed = True
+                if 7 not in existing_ids:
+                    data["slots"].append({**DEFAULT_SLOTS[6], "handle": HANDLE_DEFAULTS[7]})
                     changed = True
                 if "branding" not in data or not isinstance(data.get("branding"), dict):
                     data["branding"] = dict(DEFAULT_BRANDING)
@@ -302,10 +321,22 @@ def read_slot_models(slot_cfg: dict[str, Any]) -> list[dict[str, Any]]:
         models = ollama_ops.list_ollama_models()
         return models or [
             {
-                "slug": "qwen3.5:4b-q8_0",
-                "display_name": "qwen3.5:4b-q8_0 (Ollama)",
+                "slug": "fairy-eter:latest",
+                "display_name": "fairy-eter:latest (Ollama)",
                 "description": "Modelo local en RTX 3050",
                 "context_window": 32768,
+                "default_effort": "medium",
+                "efforts": ["low", "medium", "high"],
+            }
+        ]
+    if slot_cfg.get("provider") == "opencode":
+        models = opencode_ops.list_opencode_models()
+        return models or [
+            {
+                "slug": "opencode-go/deepseek-v4-pro",
+                "display_name": "Deepseek V4 Pro (Go)",
+                "description": "Suscripción OpenCode Go",
+                "context_window": 200000,
                 "default_effort": "medium",
                 "efforts": ["low", "medium", "high"],
             }
@@ -379,6 +410,17 @@ def supervisor_recommend(
             "context_window": m["context_window"],
             "reason": "Ejecución local en RTX 3050 vía Ollama · Cuota infinita ($0).",
             "kind": "local",
+        }
+    if slot_cfg.get("provider") == "opencode":
+        by_slug_oc = {m["slug"]: m for m in available_models}
+        chosen_oc = by_slug_oc.get("opencode-go/deepseek-v4-pro") or available_models[0]
+        return {
+            "model": chosen_oc["slug"],
+            "display_name": chosen_oc["display_name"],
+            "effort": "medium",
+            "context_window": chosen_oc["context_window"],
+            "reason": "Suscripción OpenCode Go · Cuota independiente de tus cuentas Codex.",
+            "kind": "opencode",
         }
 
     slugs = [m["slug"] for m in available_models]
@@ -523,6 +565,8 @@ def run_quality_gates(cwd: Path, commands: list[str]) -> list[dict[str, Any]]:
 def check_slot_auth(slot_cfg: dict[str, Any]) -> dict[str, Any]:
     if slot_cfg.get("provider") == "ollama":
         return ollama_ops.ollama_status()
+    if slot_cfg.get("provider") == "opencode":
+        return opencode_ops.opencode_status()
     slot_id = int(slot_cfg["id"])
     pdir = profile_dir(slot_id)
     env = os.environ.copy()
@@ -606,6 +650,21 @@ class SlotRuntime:
             "events": self.events[-120:],
             "auth": self.auth,
         }
+
+
+async def _readline_unlimited(stream: asyncio.StreamReader) -> bytes:
+    buf = bytearray()
+    while True:
+        try:
+            chunk = await stream.readuntil(b"\n")
+            buf.extend(chunk)
+            return bytes(buf)
+        except asyncio.IncompleteReadError as exc:
+            buf.extend(exc.partial)
+            return bytes(buf)
+        except asyncio.LimitOverrunError as exc:
+            chunk = await stream.readexactly(exc.consumed)
+            buf.extend(chunk)
 
 
 class SwarmHub:
@@ -904,6 +963,19 @@ class SwarmHub:
                     cognitive_mode=cognitive_mode,
                     raw_user_query=raw_user_query or prompt,
                     images=img_list,
+                )
+            )
+        elif scfg.get("provider") == "opencode":
+            asyncio.create_task(
+                self._run_opencode(
+                    rt,
+                    scfg,
+                    effective_prompt,
+                    eff_cwd,
+                    chosen_model,
+                    img_list,
+                    resume_tid,
+                    proj["id"],
                 )
             )
         else:
@@ -1233,6 +1305,136 @@ class SwarmHub:
                 rt.done_event.set()
             await self.broadcast({"type": "state", "state": self.snapshot()})
 
+    async def _run_opencode(
+        self,
+        rt: SlotRuntime,
+        scfg: dict[str, Any],
+        prompt: str,
+        eff_cwd: Path,
+        model: str,
+        images: list[str],
+        resume_tid: str | None,
+        project_id: str = db.DEFAULT_PROJECT_ID,
+    ) -> None:
+        cmd = opencode_ops.build_opencode_cmd(model=model, prompt=prompt, session_id=resume_tid, images=images)
+        env = os.environ.copy()
+        opencode_dir = str(Path.home() / ".opencode" / "bin")
+        if opencode_dir not in env.get("PATH", ""):
+            env["PATH"] = f"{opencode_dir}:{env.get('PATH', '')}"
+
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                cwd=str(eff_cwd),
+                env=env,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                limit=16 * 1024 * 1024,
+            )
+            rt.process = proc
+
+            async def _read_err() -> None:
+                assert proc.stderr is not None
+                while True:
+                    raw = await _readline_unlimited(proc.stderr)
+                    if not raw:
+                        break
+                    txt = raw.decode("utf-8", errors="replace").strip()
+                    if not txt:
+                        continue
+                    ev = {"ts": time.time(), "kind": "stderr", "text": txt[:600]}
+                    rt.events.append(ev)
+                    await self.broadcast({"type": "slot_event", "slot_id": rt.slot_id, "event": ev})
+
+            err_task = asyncio.create_task(_read_err())
+            assert proc.stdout is not None
+            msg_parts: list[str] = []
+
+            while True:
+                raw = await _readline_unlimited(proc.stdout)
+                if not raw:
+                    break
+                line = raw.decode("utf-8", errors="replace").strip()
+                if not line:
+                    continue
+                try:
+                    ev_obj = json.loads(line)
+                except ValueError:
+                    ev = {"ts": time.time(), "kind": "event", "text": line[:400]}
+                    rt.events.append(ev)
+                    await self.broadcast({"type": "slot_event", "slot_id": rt.slot_id, "event": ev})
+                    continue
+
+                parsed = opencode_ops.parse_opencode_event(ev_obj)
+                if parsed["session_id"]:
+                    rt.thread_id = parsed["session_id"]
+                if parsed["usage"]:
+                    rt.usage["input_tokens"] = rt.usage.get("input_tokens", 0) + parsed["usage"].get("input_tokens", 0)
+                    rt.usage["output_tokens"] = rt.usage.get("output_tokens", 0) + parsed["usage"].get("output_tokens", 0)
+                if parsed["kind"] and parsed["text"]:
+                    if parsed["kind"] == "assistant":
+                        msg_parts.append(parsed["text"])
+                    ev = {"ts": time.time(), "kind": parsed["kind"], "text": parsed["text"]}
+                    rt.events.append(ev)
+                    await self.broadcast({"type": "slot_event", "slot_id": rt.slot_id, "event": ev})
+
+            rc = await proc.wait()
+            await err_task
+            rt.exit_code = rc
+            rt.last_message = "\n\n".join(p.strip() for p in msg_parts if p.strip()).strip()
+            if rt.status != "stopped":
+                rt.status = "done" if rc == 0 else "error"
+
+            proj = self.active_project()
+            if rt.status == "done" and (proj.get("quality_gates") or []):
+                gates = await asyncio.get_running_loop().run_in_executor(
+                    None, run_quality_gates, eff_cwd, proj["quality_gates"]
+                )
+                rt.quality_gates = gates
+                summary_g = " | ".join(f"{'OK' if g['ok'] else 'FAIL'} {g['command']}" for g in gates)
+                ev_g = {"ts": time.time(), "kind": "system", "text": f"Quality Gates: {summary_g}"}
+                rt.events.append(ev_g)
+                await self.broadcast({"type": "slot_event", "slot_id": rt.slot_id, "event": ev_g})
+        except Exception as exc:
+            rt.status = "error"
+            rt.exit_code = 1
+            rt.events.append({"ts": time.time(), "kind": "stderr", "text": f"Excepción OpenCode: {exc}"})
+        finally:
+            rt.process = None
+            rt.finished_at = time.time()
+            db.save_run(
+                {
+                    "run_id": rt.run_id,
+                    "project_id": project_id,
+                    "mission_id": rt.mission_id,
+                    "slot_id": rt.slot_id,
+                    "thread_id": rt.thread_id,
+                    "model": rt.active_model,
+                    "effort": rt.active_effort,
+                    "routing_reason": rt.routing_reason,
+                    "status": rt.status,
+                    "exit_code": rt.exit_code,
+                    "input_tokens": rt.usage.get("input_tokens", 0),
+                    "output_tokens": rt.usage.get("output_tokens", 0),
+                    "cwd": rt.cwd,
+                    "worktree_path": rt.worktree_path,
+                    "worktree_branch": rt.worktree_branch,
+                    "base_sha": rt.base_sha,
+                    "quality_gates_json": json.dumps(rt.quality_gates, ensure_ascii=False),
+                    "prompt": rt.prompt[:2000],
+                    "last_message": rt.last_message[:12000],
+                    "started_at": rt.started_at,
+                    "finished_at": rt.finished_at,
+                }
+            )
+            if rt.kanban_id:
+                db.update_kanban_fields(rt.kanban_id, column_name=("review" if rt.status == "done" else "backlog"))
+            if rt.status == "done":
+                send_desktop_notify(f"{scfg['code']} · {scfg['name']} terminó", (rt.last_message or "Listo")[:120])
+            if rt.done_event:
+                rt.done_event.set()
+            await self.broadcast({"type": "state", "state": self.snapshot()})
+
     async def _run_codex(
         self,
         rt: SlotRuntime,
@@ -1303,20 +1505,6 @@ class SwarmHub:
                 proc.stdin.write(prompt.encode("utf-8"))
                 await proc.stdin.drain()
                 proc.stdin.close()
-
-            async def _readline_unlimited(stream: asyncio.StreamReader) -> bytes:
-                buf = bytearray()
-                while True:
-                    try:
-                        chunk = await stream.readuntil(b"\n")
-                        buf.extend(chunk)
-                        return bytes(buf)
-                    except asyncio.IncompleteReadError as exc:
-                        buf.extend(exc.partial)
-                        return bytes(buf)
-                    except asyncio.LimitOverrunError as exc:
-                        chunk = await stream.readexactly(exc.consumed)
-                        buf.extend(chunk)
 
             async def read_stdout() -> None:
                 assert proc.stdout is not None
@@ -2101,6 +2289,11 @@ def parse_chat_mentions(
         "unit6": [6],
         "unit06": [6],
         "unit-06": [6],
+        "opencode": [7],
+        "go": [7],
+        "unit7": [7],
+        "unit07": [7],
+        "unit-07": [7],
     }
     if branding:
         sup_h = re.sub(r"[^a-z0-9_-]+", "", (branding.get("supervisor_handle") or "").lower().lstrip("@"))
@@ -2120,7 +2313,7 @@ def parse_chat_mentions(
         first = re.sub(r"[^a-z0-9_-]+", "", (s.get("name") or "").split()[0].lower()) if s.get("name") else ""
         if first and first not in aliases:
             aliases[first] = [sid]
-        if not s.get("reserved") and sid in (1, 3, 4, 6):
+        if not s.get("reserved") and sid in (1, 3, 4, 6, 7):
             active_council.append(sid)
     aliases["todos"] = active_council
     aliases["all"] = active_council
@@ -2699,6 +2892,9 @@ async def api_slot_login(slot_id: int) -> dict[str, Any]:
     if scfg.get("provider") == "ollama":
         await hub.refresh_auth(slot_id)
         return {"ok": True, "message": "UNIT-06 usa Ollama local (no requiere login de OpenAI)."}
+    if scfg.get("provider") == "opencode":
+        await hub.refresh_auth(slot_id)
+        return {"ok": True, "message": "UNIT-07 usa tu sesión local de OpenCode Go (~/.local/share/opencode)."}
     pdir = profile_dir(slot_id)
     kitty = shutil.which("kitty")
     if not kitty:

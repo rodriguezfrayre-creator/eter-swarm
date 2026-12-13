@@ -462,8 +462,7 @@ textarea {
   overflow: hidden;
 }
 
-.slot-card[data-slot="1"],
-.slot-card[data-slot="6"] {
+.slot-card[data-slot="1"] {
   grid-column: span 12;
   background: var(--bg-surface);
   border-color: var(--border-strong);

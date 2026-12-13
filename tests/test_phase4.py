@@ -226,3 +226,36 @@ def test_fairy_pdf_library_fts5_and_local_tools(tmp_path: Path) -> None:
     assert "[manual_hyprland.md · p.1]" in ctx
     db.delete_library_doc("doc-1", db_path=dbp)
     assert db.list_library_docs(db_path=dbp) == []
+
+
+def test_opencode_go_cmd_event_parser_and_mentions() -> None:
+    import opencode_ops
+    import server
+
+    cmd = opencode_ops.build_opencode_cmd(
+        model="opencode-go/deepseek-v4-pro",
+        prompt="Hola",
+        session_id="ses_abc123",
+    )
+    assert "--format" in cmd and "json" in cmd and "--auto" in cmd
+    assert "--model" in cmd and "opencode-go/deepseek-v4-pro" in cmd
+    assert "--session" in cmd and "ses_abc123" in cmd
+
+    ev_text = opencode_ops.parse_opencode_event(
+        {"type": "text", "sessionID": "ses_xyz", "part": {"type": "text", "text": "OK listo"}}
+    )
+    assert ev_text["session_id"] == "ses_xyz"
+    assert ev_text["kind"] == "assistant" and ev_text["text"] == "OK listo"
+
+    ev_fin = opencode_ops.parse_opencode_event(
+        {"type": "step_finish", "sessionID": "ses_xyz", "part": {"tokens": {"input": 120, "output": 30}}}
+    )
+    assert ev_fin["usage"] == {"input_tokens": 120, "output_tokens": 30}
+
+    slots_cfg = [
+        {"id": 1, "name": "Astra Prime", "handle": "astra", "reserved": False},
+        {"id": 6, "name": "Fairy Local", "handle": "fairy", "reserved": False},
+        {"id": 7, "name": "OpenCode Go", "handle": "opencode", "reserved": False},
+    ]
+    assert server.parse_chat_mentions("Pide opinión a @opencode y @go", slots_cfg) == [7]
+    assert 7 in server.parse_chat_mentions("@todos revisen", slots_cfg)

@@ -12,7 +12,7 @@
     previewMobile: false,
     activeDoc: "CONTEXTO_ETER.md",
     missionMode: "broadcast",
-    selectedSlots: new Set([1, 3, 4, 5]),
+    selectedSlots: new Set([1, 3, 4, 5, 7]),
     missionImages: [], // { path, name, preview }
     chatImages: [], // { path, url, name }
     diffs: {},
@@ -272,7 +272,7 @@
         const st = s.runtime?.status || "idle";
         const dm = resolveDisplayModel(s);
         const q = s.quota || {};
-        let rightText = q.unlimited ? "∞" : q.available ? `${Math.round(q.primary_free ?? 0)}%` : statusLabel(st);
+        let rightText = q.plan === "opencode-go" ? "Go" : q.unlimited ? "∞" : q.available ? `${Math.round(q.primary_free ?? 0)}%` : statusLabel(st);
         let rightCls = "roster-meta mono-num";
         if (st === "running") {
           rightText = "Activo";
@@ -365,8 +365,8 @@
         const dotCls = unitStatusDotClass(s);
         const statusText = s.reserved && !isRunning ? "Reserva" : !logged ? "Sin login" : statusLabel(st);
         const quotaInlineHtml = q.available
-          ? `<div class="quota-inline mono-num" title="${q.unlimited ? "Ejecución local sin costo" : `Ventana 5h: ${Math.round(qFree)}% libre · Ventana 7d: ${Math.round(q.secondary_free ?? 0)}% libre`}">
-              <span>${q.unlimited ? "Local · ∞" : `5h ${Math.round(qFree)}%`}</span>
+          ? `<div class="quota-inline mono-num" title="${q.plan === "opencode-go" ? "Suscripción OpenCode Go · cuota independiente" : q.unlimited ? "Ejecución local sin costo" : `Ventana 5h: ${Math.round(qFree)}% libre · Ventana 7d: ${Math.round(q.secondary_free ?? 0)}% libre`}">
+              <span>${q.plan === "opencode-go" ? "OpenCode Go" : q.unlimited ? "Local · ∞" : `5h ${Math.round(qFree)}%`}</span>
               ${
                 q.unlimited
                   ? ""
@@ -1203,7 +1203,7 @@
       );
       const dynHandles = new Set([
         "antigravity", "supervisor", "agy", "astra", "hoshimi", "silver", "sol",
-        "stelle", "qa", "blade", "fairy", "local", "todos", "all", "consejo", "debate",
+        "stelle", "qa", "blade", "fairy", "local", "opencode", "go", "todos", "all", "consejo", "debate",
       ]);
       const supH = (state.data?.config?.branding?.supervisor_handle || "").replace(/^@+/, "").trim();
       if (supH) dynHandles.add(supH.toLowerCase());
@@ -1213,7 +1213,7 @@
       });
       const escRx = (v) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const mentionRe = new RegExp(
-        `(^|[\\s(>])(@(?:${Array.from(dynHandles).map(escRx).join("|")}|unit-?0?[0-6]))\\b`,
+        `(^|[\\s(>])(@(?:${Array.from(dynHandles).map(escRx).join("|")}|unit-?0?[0-7]))\\b`,
         "gi"
       );
       s = s.replace(mentionRe, '$1<span class="mention-tag">$2</span>');
@@ -1433,8 +1433,8 @@
         `<option value="-1">Sala de Debate (Todos · usa @)</option>`,
         `<option value="0">Directo: UNIT-00 · ${escapeHtml(supName)} (Supervisor)</option>`,
         ...slots.map((s) => `<option value="${s.id}">Directo: ${escapeHtml(s.code)} · ${escapeHtml(s.name)} (@${escapeHtml(s.handle || `unit${s.id}`)})</option>`),
-        `<option value="1,3,6">Comparar ×3 (UNIT-01 + UNIT-03 + UNIT-06)</option>`,
-        `<option value="0,1,3,4,6">Consejo Completo (@todos)</option>`,
+        `<option value="1,3,7">Comparar ×3 (UNIT-01 + UNIT-03 + OpenCode Go)</option>`,
+        `<option value="0,1,3,4,6,7">Consejo Completo (@todos)</option>`,
       ];
       els.chatTargetSelect.innerHTML = opts.join("");
       els.chatTargetSelect.value = curVal;
