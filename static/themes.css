@@ -522,6 +522,7 @@
 [data-theme="ios-liquid-glass"] .chat-feed,
 [data-theme="ios-liquid-glass"] .focus-pane,
 [data-theme="ios-liquid-glass"] .kanban-col,
+[data-theme="ios-liquid-glass"] .quota-summary-card,
 [data-theme="ios-liquid-glass"] .new-project-dialog {
   background: linear-gradient(160deg, rgba(255, 255, 255, 0.78) 0%, rgba(248, 251, 255, 0.56) 100%);
   backdrop-filter: blur(26px) saturate(190%);

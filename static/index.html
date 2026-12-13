@@ -7,8 +7,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/themes.css?v=4.4">
-  <link rel="stylesheet" href="/static/styles.css?v=4.4">
+  <link rel="stylesheet" href="/static/themes.css?v=4.5">
+  <link rel="stylesheet" href="/static/styles.css?v=4.5">
 </head>
 <body>
   <div class="app-shell">
@@ -91,44 +91,91 @@
       </header>
 
       <main class="content">
-        <!-- View 1: Squad (6 Units) -->
-        <section id="view-squad" class="view-panel is-visible" aria-label="Escuadrón de 6 unidades">
-          <details class="project-bar">
-            <summary class="project-bar-summary">
-              <div class="project-bar-meta">
-                <span class="project-bar-label">Repo</span>
-                <code id="projectCwdPreview" class="project-bar-path">/home/eter/.config/quickshell</code>
-              </div>
-              <div class="project-bar-actions">
-                <span class="project-bar-hint">Configurar repo, gates y VRAM</span>
-              </div>
-            </summary>
-            <div class="project-bar-body">
-              <div class="project-bar-grid">
-                <label class="field">
-                  <span class="field-label">Directorio de trabajo por defecto</span>
-                  <input id="defaultCwdInput" class="field-input" type="text" placeholder="/home/eter/...">
-                </label>
-                <label class="field">
-                  <span class="field-label">Quality Gates (separados por <code>;</code>)</span>
-                  <input id="qualityGatesInput" class="field-input" type="text" placeholder="python3 -m py_compile server.py ; .venv/bin/pytest -q">
-                </label>
-                <label class="toggle-row project-bar-toggle">
-                  <span>Aislar con Git Worktree</span>
-                  <input id="quickWorktreeToggle" type="checkbox" checked>
-                </label>
-              </div>
-              <div class="project-bar-foot">
-                <div class="project-bar-foot-left">
-                  <button id="refreshAuthBtn" class="btn btn-sm btn-ghost" type="button">Verificar cuentas</button>
-                  <button id="unloadVramBtn" class="btn btn-sm btn-ghost" type="button" title="Descarga modelos locales de Ollama para liberar la RTX 3050">Liberar VRAM</button>
+        <!-- View 1: Squad (7 Units + Quotas & OpenCode Go Models) -->
+        <section id="view-squad" class="view-panel is-visible" aria-label="Escuadrón y cuotas">
+          <div class="subtab-bar" role="tablist" aria-label="Secciones de Escuadrón">
+            <button class="subtab-btn is-active" data-squad-subtab="units" type="button">Unidades</button>
+            <button class="subtab-btn" data-squad-subtab="quotas" type="button">Cuotas y OpenCode Go</button>
+          </div>
+
+          <div id="subtab-squad-units" class="subtab-panel is-visible">
+            <details class="project-bar">
+              <summary class="project-bar-summary">
+                <div class="project-bar-meta">
+                  <span class="project-bar-label">Repo</span>
+                  <code id="projectCwdPreview" class="project-bar-path">/home/eter/.config/quickshell</code>
                 </div>
-                <button id="saveCwdBtn" class="btn btn-sm btn-primary" type="button">Guardar ajustes</button>
+                <div class="project-bar-actions">
+                  <span class="project-bar-hint">Configurar repo, gates y VRAM</span>
+                </div>
+              </summary>
+              <div class="project-bar-body">
+                <div class="project-bar-grid">
+                  <label class="field">
+                    <span class="field-label">Directorio de trabajo por defecto</span>
+                    <input id="defaultCwdInput" class="field-input" type="text" placeholder="/home/eter/...">
+                  </label>
+                  <label class="field">
+                    <span class="field-label">Quality Gates (separados por <code>;</code>)</span>
+                    <input id="qualityGatesInput" class="field-input" type="text" placeholder="python3 -m py_compile server.py ; .venv/bin/pytest -q">
+                  </label>
+                  <label class="toggle-row project-bar-toggle">
+                    <span>Aislar con Git Worktree</span>
+                    <input id="quickWorktreeToggle" type="checkbox" checked>
+                  </label>
+                </div>
+                <div class="project-bar-foot">
+                  <div class="project-bar-foot-left">
+                    <button id="refreshAuthBtn" class="btn btn-sm btn-ghost" type="button">Verificar cuentas</button>
+                    <button id="unloadVramBtn" class="btn btn-sm btn-ghost" type="button" title="Descarga modelos locales de Ollama para liberar la RTX 3050">Liberar VRAM</button>
+                  </div>
+                  <button id="saveCwdBtn" class="btn btn-sm btn-primary" type="button">Guardar ajustes</button>
+                </div>
+              </div>
+            </details>
+
+            <div id="squadGrid" class="squad-grid"></div>
+          </div>
+
+          <div id="subtab-squad-quotas" class="subtab-panel">
+            <div id="quotasSummaryGrid" class="quotas-summary-grid"></div>
+
+            <div class="panel-box">
+              <div class="panel-head-row">
+                <div>
+                  <h3 class="panel-title">OpenCode Go · Modelos y cuota por ventana</h3>
+                  <p id="ocQuotaSubtitle" class="quiet-meta">Lectura directa de ~/.local/share/opencode/opencode.db (0 tokens gastados).</p>
+                </div>
+                <div class="inline-actions">
+                  <label class="chat-ctrl-inline">
+                    <span class="field-label">Plan Go</span>
+                    <select id="ocBudgetSelect" class="field-select chat-select-auto" aria-label="Plan de presupuesto mensual OpenCode Go">
+                      <option value="60">Go ($60/mes equiv.)</option>
+                      <option value="120">Go Medio ($120/mes)</option>
+                      <option value="240">Go Plus ($240/mes)</option>
+                    </select>
+                  </label>
+                  <input id="ocModelSearchInput" class="field-input oc-search-input" type="search" placeholder="Filtrar modelo (deepseek, kimi, qwen...)" aria-label="Filtrar modelos de OpenCode Go">
+                </div>
+              </div>
+
+              <div class="oc-table-wrap">
+                <table class="oc-table">
+                  <thead>
+                    <tr>
+                      <th>Modelo</th>
+                      <th>5h libre</th>
+                      <th>7d libre</th>
+                      <th>30d libre</th>
+                      <th>Gasto / Tokens</th>
+                      <th>Acción</th>
+                    </tr>
+                  </thead>
+                  <tbody id="ocModelsTbody"></tbody>
+                </table>
               </div>
             </div>
-          </details>
-
-          <div id="squadGrid" class="squad-grid"></div>
+          </div>
         </section>
 
         <!-- View 1.5: Focus Split (opened by clicking any unit in Squad or sidebar roster) -->
@@ -673,6 +720,6 @@ eter-swarm stop --all                                # Detener todas las unidade
   </dialog>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script src="/static/app.js?v=4.4"></script>
+  <script src="/static/app.js?v=4.5"></script>
 </body>
 </html>

@@ -2337,6 +2337,100 @@ textarea {
   color: var(--text-muted);
 }
 
+/* Quotas & OpenCode Go Models Screen */
+.quotas-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 14px;
+}
+
+.quota-summary-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-panel);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.quota-summary-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.oc-search-input {
+  width: 240px;
+}
+
+.oc-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.oc-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.oc-table th {
+  text-align: left;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.oc-table td {
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--border-hairline);
+  vertical-align: middle;
+}
+
+.oc-table tbody tr:hover {
+  background: var(--bg-elevated);
+}
+
+.oc-row-active {
+  background: var(--accent-soft);
+}
+
+.oc-model-name {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.oc-model-slug {
+  display: block;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.oc-meter-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.slot-quick-model-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.slot-quick-model-select {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 9px;
+  font-size: 12px;
+}
+
 .bridge-model-field {
   width: 196px;
 }

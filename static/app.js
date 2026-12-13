@@ -3,6 +3,8 @@
     data: null,
     ws: null,
     view: "squad",
+    squadSubtab: "units",
+    ocFilter: "",
     missionSubtab: "kanban",
     settingsSubtab: "identity",
     chatPinnedBottom: true,
@@ -78,6 +80,11 @@
     brandTitle: document.getElementById("brandTitle"),
     brandSub: document.getElementById("brandSub"),
     projectCwdPreview: document.getElementById("projectCwdPreview"),
+    quotasSummaryGrid: document.getElementById("quotasSummaryGrid"),
+    ocModelsTbody: document.getElementById("ocModelsTbody"),
+    ocQuotaSubtitle: document.getElementById("ocQuotaSubtitle"),
+    ocBudgetSelect: document.getElementById("ocBudgetSelect"),
+    ocModelSearchInput: document.getElementById("ocModelSearchInput"),
     chatFeed: document.getElementById("chatFeed"),
     chatJumpBottomBtn: document.getElementById("chatJumpBottomBtn"),
     chatInput: document.getElementById("chatInput"),
@@ -196,10 +203,10 @@
 
   function resolveDisplayModel(slot) {
     const rt = slot.runtime || {};
-    const slug = rt.active_model || slot.model || slot.recommended?.model || "auto";
+    const slug = (rt.status === "running" ? rt.active_model : "") || slot.model || rt.active_model || slot.recommended?.model || "auto";
     const found = (slot.available_models || []).find((m) => m.slug === slug);
     const name = found ? found.display_name : slug;
-    const eff = rt.active_effort || (slot.model ? slot.effort : slot.recommended?.effort) || slot.effort || "medium";
+    const eff = (rt.status === "running" ? rt.active_effort : "") || (slot.model ? slot.effort : slot.recommended?.effort) || slot.effort || "medium";
     return { slug, name, effort: eff, isAuto: !slot.model };
   }
 
@@ -397,6 +404,17 @@
               </div>
             </div>
 
+            ${
+              s.provider === "opencode"
+                ? `<div class="slot-quick-model-row">
+                    <select class="field-select slot-quick-model-select" data-quick-model-slot="${s.id}" aria-label="Modelo activo de OpenCode Go">
+                      ${buildModelOptions(s)}
+                    </select>
+                    <button class="btn btn-sm btn-ghost" type="button" data-open-quotas="1">Cuotas</button>
+                  </div>`
+                : ""
+            }
+
             <div class="slot-prompt-bar">
               <input class="field-input" type="text" data-prompt-slot="${s.id}" placeholder="Instrucción directa a ${escapeHtml(s.name)}">
               ${
@@ -463,6 +481,18 @@
 
     els.squadGrid.querySelectorAll("[data-focus-slot]").forEach((btn) => {
       btn.addEventListener("click", () => openFocusSlot(Number(btn.dataset.focusSlot)));
+    });
+
+    els.squadGrid.querySelectorAll("[data-open-quotas]").forEach((btn) => {
+      btn.addEventListener("click", () => switchSquadSubtab("quotas"));
+    });
+
+    els.squadGrid.querySelectorAll("[data-quick-model-slot]").forEach((sel) => {
+      sel.addEventListener("change", async () => {
+        const sid = sel.dataset.quickModelSlot;
+        await api(`/api/slots/${sid}`, { method: "PATCH", body: JSON.stringify({ model: sel.value }) });
+        showToast(`Modelo de OpenCode Go cambiado`);
+      });
     });
 
     els.squadGrid.querySelectorAll("[data-login-slot]").forEach((btn) => {
@@ -1623,6 +1653,137 @@
     });
   }
 
+  function renderQuotas() {
+    if (!state.data || !els.quotasSummaryGrid || !els.ocModelsTbody) return;
+    const oc = state.data.opencode_usage || { limits: { monthly_usd: 60, weekly_usd: 30, five_hour_usd: 12 }, totals: {}, models: [] };
+    const lim = oc.limits || { monthly_usd: 60, weekly_usd: 30, five_hour_usd: 12 };
+    const tot = oc.totals || {};
+    const slots = state.data.slots || [];
+    const ocSlot = slots.find((s) => s.provider === "opencode");
+    const activeOcSlug = ocSlot ? ocSlot.model || ocSlot.recommended?.model || "" : "";
+
+    if (els.ocBudgetSelect && document.activeElement !== els.ocBudgetSelect) {
+      const bVal = String(Math.round(Number(state.data.config?.opencode_go_monthly_usd || lim.monthly_usd || 60)));
+      if ([...els.ocBudgetSelect.options].some((o) => o.value === bVal)) {
+        els.ocBudgetSelect.value = bVal;
+      }
+    }
+    if (els.ocQuotaSubtitle) {
+      els.ocQuotaSubtitle.textContent =
+        `Ventanas estimadas sobre plan $${lim.monthly_usd}/mes (5h: $${lim.five_hour_usd} · 7d: $${lim.weekly_usd}) · Leído de ~/.local/share/opencode/opencode.db (0 tokens).`;
+    }
+
+    const fmtUsd = (v) => `$${Number(v || 0).toFixed(2)}`;
+    const fmtTok = (n) => (n >= 1000000 ? `${(n / 1000000).toFixed(2)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n || 0));
+    const meterHtml = (pct, sub = "") => {
+      const p = Math.max(0, Math.min(100, Number(pct ?? 100)));
+      return `<span class="oc-meter-cell mono-num">
+        <strong>${Math.round(p)}%</strong>
+        <span class="quota-inline-bar" aria-hidden="true"><span class="quota-inline-fill ${p < 20 ? "is-low" : ""}" style="width:${Math.max(3, p)}%"></span></span>
+        ${sub ? `<span class="quiet-meta">${escapeHtml(sub)}</span>` : ""}
+      </span>`;
+    };
+
+    const codexSlots = slots.filter((s) => s.provider === "codex");
+    const ollamaSlot = slots.find((s) => s.provider === "ollama");
+
+    els.quotasSummaryGrid.innerHTML = `
+      <div class="quota-summary-card">
+        <div class="panel-head-row">
+          <h3 class="panel-title">OpenCode Go</h3>
+          <span class="quiet-meta mono-num">${(oc.models || []).length} modelos</span>
+        </div>
+        <div class="quota-summary-row">
+          <span>Ventana 5h</span>
+          ${meterHtml(tot.free_5h_pct ?? 100, `${fmtUsd(tot.cost_5h)} / ${fmtUsd(lim.five_hour_usd)}`)}
+        </div>
+        <div class="quota-summary-row">
+          <span>Ventana 7d</span>
+          ${meterHtml(tot.free_7d_pct ?? 100, `${fmtUsd(tot.cost_7d)} / ${fmtUsd(lim.weekly_usd)}`)}
+        </div>
+        <div class="quota-summary-row">
+          <span>Ventana 30d</span>
+          ${meterHtml(tot.free_30d_pct ?? 100, `${fmtUsd(tot.cost_30d)} / ${fmtUsd(lim.monthly_usd)}`)}
+        </div>
+        <div class="quiet-meta mono-num">Activo en UNIT-07: ${escapeHtml(activeOcSlug || "auto")} · Histórico: ${fmtUsd(tot.cost_all)}</div>
+      </div>
+
+      <div class="quota-summary-card">
+        <div class="panel-head-row">
+          <h3 class="panel-title">Cuentas Codex (5)</h3>
+          <span class="quiet-meta mono-num">5h · 7d real</span>
+        </div>
+        ${codexSlots
+          .map((s) => {
+            const q = s.quota || {};
+            const p5 = q.available ? q.primary_free : 100;
+            const p7 = q.available ? Math.round(q.secondary_free ?? 0) : 0;
+            return `<div class="quota-summary-row">
+              <span>${escapeHtml(s.name)}${s.reserved ? " (Reserva)" : ""}</span>
+              ${q.available ? meterHtml(p5, `7d ${p7}%`) : `<span class="quiet-meta">Sin lecturas</span>`}
+            </div>`;
+          })
+          .join("")}
+      </div>
+
+      <div class="quota-summary-card">
+        <div class="panel-head-row">
+          <h3 class="panel-title">Fairy Local (RTX 3050)</h3>
+          <span class="quiet-meta mono-num">$0 · Ilimitada</span>
+        </div>
+        <div class="quota-summary-row">
+          <span>Modelo activo</span>
+          <strong class="mono-num">${escapeHtml(ollamaSlot ? resolveDisplayModel(ollamaSlot).name : "Ollama")}</strong>
+        </div>
+        <div class="quota-summary-row">
+          <span>Corridas acumuladas</span>
+          <span class="mono-num">${ollamaSlot?.totals?.runs || 0} · ${fmtTok((ollamaSlot?.totals?.input_tokens || 0) + (ollamaSlot?.totals?.output_tokens || 0))} tok</span>
+        </div>
+        <div class="quiet-meta">Biblioteca PDF/MD: ${(state.data.library_docs || []).length} documento(s) indexados · Conocimiento: ${(state.data.knowledge || []).length} temas.</div>
+      </div>
+    `;
+
+    const qFilter = (state.ocFilter || "").trim().toLowerCase();
+    const filteredModels = (oc.models || []).filter(
+      (m) => !qFilter || m.slug.toLowerCase().includes(qFilter) || m.display_name.toLowerCase().includes(qFilter)
+    );
+
+    els.ocModelsTbody.innerHTML = filteredModels
+      .map((m) => {
+        const isActive = m.slug === activeOcSlug;
+        return `
+          <tr class="${isActive ? "oc-row-active" : ""}">
+            <td>
+              <span class="oc-model-name">${escapeHtml(m.display_name)}</span>
+              <span class="oc-model-slug mono-num">${escapeHtml(m.slug)}</span>
+            </td>
+            <td>${meterHtml(m.free_5h_pct, fmtUsd(m.cost_5h))}</td>
+            <td>${meterHtml(m.free_7d_pct, fmtUsd(m.cost_7d))}</td>
+            <td>${meterHtml(m.free_30d_pct, fmtUsd(m.cost_30d))}</td>
+            <td class="mono-num">
+              <div>${fmtUsd(m.cost_all)}</div>
+              <div class="quiet-meta">${fmtTok(m.tokens_all)} tok · ${m.steps_all} pasos</div>
+            </td>
+            <td>
+              ${
+                isActive
+                  ? `<span class="status-pill status-done">Activo</span>`
+                  : `<button class="btn btn-sm" type="button" data-pick-oc-model="${escapeHtml(m.slug)}">Usar</button>`
+              }
+            </td>
+          </tr>`;
+      })
+      .join("");
+
+    els.ocModelsTbody.querySelectorAll("[data-pick-oc-model]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const slug = btn.dataset.pickOcModel;
+        await api("/api/slots/7", { method: "PATCH", body: JSON.stringify({ model: slug }) });
+        showToast(`UNIT-07 ahora usa ${slug}`);
+      });
+    });
+  }
+
   function renderAll() {
     if (!state.data) return;
     applyTheme(state.data.config?.theme, state.data.eter_theme, state.data.config?.custom_theme);
@@ -1631,6 +1792,7 @@
     renderTelemetry();
     renderMiniRoster();
     renderSquad();
+    renderQuotas();
     renderFocus();
     renderMissionComposer();
     renderKanban();
@@ -1667,6 +1829,16 @@
     });
   }
 
+  function switchSquadSubtab(tab) {
+    state.squadSubtab = tab;
+    document.querySelectorAll("[data-squad-subtab]").forEach((b) => b.classList.toggle("is-active", b.dataset.squadSubtab === tab));
+    ["units", "quotas"].forEach((k) => {
+      const panel = document.getElementById(`subtab-squad-${k}`);
+      if (panel) panel.classList.toggle("is-visible", k === tab);
+    });
+    if (tab === "quotas") renderQuotas();
+  }
+
   function switchMissionSubtab(tab) {
     state.missionSubtab = tab;
     document.querySelectorAll("[data-mission-subtab]").forEach((b) => b.classList.toggle("is-active", b.dataset.missionSubtab === tab));
@@ -1688,7 +1860,10 @@
 
   function switchView(view) {
     let target = view;
-    if (view === "kanban") {
+    if (view === "quotas") {
+      target = "squad";
+      switchSquadSubtab("quotas");
+    } else if (view === "kanban") {
       target = "missions";
       switchMissionSubtab("kanban");
     } else if (view === "mission") {
@@ -1782,6 +1957,24 @@
 
   // Static listeners
   document.querySelectorAll(".nav-btn").forEach((b) => b.addEventListener("click", () => switchView(b.dataset.view)));
+  document.querySelectorAll("[data-squad-subtab]").forEach((b) =>
+    b.addEventListener("click", () => switchSquadSubtab(b.dataset.squadSubtab))
+  );
+  if (els.ocModelSearchInput) {
+    els.ocModelSearchInput.addEventListener("input", () => {
+      state.ocFilter = els.ocModelSearchInput.value || "";
+      renderQuotas();
+    });
+  }
+  if (els.ocBudgetSelect) {
+    els.ocBudgetSelect.addEventListener("change", async () => {
+      await api("/api/settings", {
+        method: "POST",
+        body: JSON.stringify({ opencode_go_monthly_usd: Number(els.ocBudgetSelect.value) }),
+      });
+      showToast("Presupuesto OpenCode Go actualizado");
+    });
+  }
   document.querySelectorAll("[data-mission-subtab]").forEach((b) =>
     b.addEventListener("click", () => switchMissionSubtab(b.dataset.missionSubtab))
   );
@@ -2560,7 +2753,7 @@
         return null;
       }
     })();
-    const valid = new Set(["chat", "squad", "missions", "docs", "supervisor"]);
+    const valid = new Set(["chat", "squad", "quotas", "missions", "docs", "supervisor"]);
     const initial = valid.has(qp) ? qp : valid.has(saved) ? saved : "chat";
     switchView(initial);
   })();

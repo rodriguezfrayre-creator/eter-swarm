@@ -259,3 +259,33 @@ def test_opencode_go_cmd_event_parser_and_mentions() -> None:
     ]
     assert server.parse_chat_mentions("Pide opinión a @opencode y @go", slots_cfg) == [7]
     assert 7 in server.parse_chat_mentions("@todos revisen", slots_cfg)
+
+    # Real OpenCode Go SQLite usage window computation
+    import sqlite3, tempfile, time as _t
+
+    with tempfile.TemporaryDirectory() as td:
+        oc_db = Path(td) / "opencode.db"
+        con = sqlite3.connect(oc_db)
+        con.execute("CREATE TABLE session_message (id TEXT, type TEXT, time_created REAL, data TEXT)")
+        now_ms = _t.time() * 1000.0
+        con.execute(
+            "INSERT INTO session_message VALUES (?, ?, ?, ?)",
+            (
+                "m1",
+                "assistant",
+                now_ms - 60000,
+                json.dumps({
+                    "model": {"id": "deepseek-v4-pro", "providerID": "opencode-go"},
+                    "cost": 3.0,
+                    "tokens": {"input": 5000, "output": 1000, "reasoning": 200},
+                }),
+            ),
+        )
+        con.commit()
+        con.close()
+        u = opencode_ops.read_opencode_go_usage(monthly_budget_usd=60.0, db_path=oc_db)
+        assert u["limits"]["five_hour_usd"] == 12.0
+        assert u["totals"]["cost_5h"] == 3.0
+        assert u["totals"]["free_5h_pct"] == 75.0
+        assert u["totals"]["free_7d_pct"] == 90.0
+        assert u["totals"]["free_30d_pct"] == 95.0

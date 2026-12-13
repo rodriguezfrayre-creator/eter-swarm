@@ -160,12 +160,25 @@ DEFAULT_BRANDING = {
 _QUOTA_CACHE: dict[int, tuple[float, dict[str, Any]]] = {}
 
 
-def read_slot_quota(slot_cfg: dict[str, Any]) -> dict[str, Any]:
-    """Read real 5h/7d rate-limit quota remaining from latest Codex session JSONL (0 tokens, cached)."""
+def read_slot_quota(slot_cfg: dict[str, Any], opencode_budget_usd: float = 60.0) -> dict[str, Any]:
+    """Read real 5h/7d rate-limit quota remaining from Codex sessions or OpenCode Go DB (0 tokens, cached)."""
     if slot_cfg.get("provider") == "ollama":
         return {"available": True, "unlimited": True, "primary_free": 100.0, "secondary_free": 100.0, "label": "∞ Local ($0)"}
     if slot_cfg.get("provider") == "opencode":
-        return {"available": True, "unlimited": True, "plan": "opencode-go", "primary_free": 100.0, "secondary_free": 100.0, "label": "OpenCode Go"}
+        usage = opencode_ops.read_opencode_go_usage(monthly_budget_usd=opencode_budget_usd)
+        tot = usage["totals"]
+        p_free = float(tot["free_5h_pct"])
+        s_free = float(tot["free_7d_pct"])
+        return {
+            "available": True,
+            "unlimited": False,
+            "plan": "opencode-go",
+            "primary_free": p_free,
+            "secondary_free": s_free,
+            "monthly_free": float(tot["free_30d_pct"]),
+            "cost_30d": tot["cost_30d"],
+            "label": f"Go · 5h: {int(round(p_free))}% · 7d: {int(round(s_free))}%",
+        }
 
     sid = int(slot_cfg["id"])
     pdir = profile_dir(sid)
@@ -775,6 +788,8 @@ class SwarmHub:
         proj = self.active_project()
         pid = proj["id"]
         totals = db.get_slot_totals()
+        oc_budget = float(self.config.get("opencode_go_monthly_usd") or 60.0)
+        oc_usage = opencode_ops.read_opencode_go_usage(monthly_budget_usd=oc_budget)
         slots_out = []
         for s in self.config["slots"]:
             avail = read_slot_models(s)
@@ -784,7 +799,7 @@ class SwarmHub:
                     **s,
                     "available_models": avail,
                     "recommended": rec,
-                    "quota": read_slot_quota(s),
+                    "quota": read_slot_quota(s, opencode_budget_usd=oc_budget),
                     "totals": totals.get(s["id"], {"runs": 0, "input_tokens": 0, "output_tokens": 0}),
                     "runtime": self.runtimes[s["id"]].to_public(),
                 }
@@ -811,6 +826,7 @@ class SwarmHub:
             "chat_messages": db.list_chat_messages(pid, 80),
             "knowledge": db.list_knowledge_entries(40),
             "library_docs": db.list_library_docs(),
+            "opencode_usage": oc_usage,
             "supervisor_inbox": inbox,
             "antigravity_bridge": {
                 "mcp_registered": mcp_registered,
@@ -2060,6 +2076,7 @@ class SettingsReq(BaseModel):
     theme: str | None = None
     default_cwd: str | None = None
     quality_gates: list[str] | None = None
+    opencode_go_monthly_usd: float | None = None
 
 
 @app.get("/")
@@ -2827,9 +2844,17 @@ async def api_settings(req: SettingsReq) -> dict[str, Any]:
         hub.config["default_cwd"] = req.default_cwd
     if req.quality_gates is not None:
         hub.config["quality_gates"] = [g.strip() for g in req.quality_gates if g.strip()]
+    if req.opencode_go_monthly_usd is not None:
+        hub.config["opencode_go_monthly_usd"] = max(5.0, min(1000.0, float(req.opencode_go_monthly_usd)))
     save_config(hub.config)
     await hub.broadcast({"type": "state", "state": hub.snapshot()})
     return {"ok": True, "config": hub.config}
+
+
+@app.get("/api/opencode/usage")
+async def api_opencode_usage() -> dict[str, Any]:
+    budget = float(hub.config.get("opencode_go_monthly_usd") or 60.0)
+    return opencode_ops.read_opencode_go_usage(monthly_budget_usd=budget)
 
 
 @app.post("/api/branding")
