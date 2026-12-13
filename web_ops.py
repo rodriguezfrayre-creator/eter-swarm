@@ -331,7 +331,7 @@ def gather_web_context(prompt: str, web_mode: str = "auto", max_results: int = 5
 
 
 def recall_knowledge(entries: list[dict[str, Any]], query: str, limit: int = 4) -> list[dict[str, Any]]:
-    """Score saved knowledge entries by keyword overlap + recency."""
+    """Score saved knowledge entries by keyword overlap + ACE rules + A-MEM Zettelkasten links."""
     if not entries:
         return []
     q_tokens = _tokenize(query)
@@ -340,17 +340,34 @@ def recall_knowledge(entries: list[dict[str, Any]], query: str, limit: int = 4) 
 
     scored: list[tuple[float, dict[str, Any]]] = []
     for idx, item in enumerate(entries):
-        haystack = f"{item.get('topic', '')} {item.get('tags', '')} {item.get('summary', '')}"
+        tags_l = (item.get("tags") or "").lower()
+        haystack = f"{item.get('topic', '')} {tags_l} {item.get('summary', '')}"
         e_tokens = _tokenize(haystack)
         overlap = len(q_tokens & e_tokens)
-        if overlap > 0:
-            # Boost topic matches & newer items
+        is_rule = "regla" in tags_l or "ace" in tags_l
+        if overlap > 0 or is_rule:
             topic_hits = len(q_tokens & _tokenize(item.get("topic", "")))
-            score = overlap + topic_hits * 1.5 + max(0.0, 0.3 - idx * 0.01)
+            score = overlap + topic_hits * 1.5 + (1.2 if is_rule else 0.0) + max(0.0, 0.3 - idx * 0.01)
             scored.append((score, item))
 
     scored.sort(key=lambda x: x[0], reverse=True)
-    return [item for _, item in scored[:limit]]
+    picked = [item for _, item in scored[:limit]]
+
+    # A-MEM Zettelkasten 1-hop link expansion if room remains
+    if picked and len(picked) < limit:
+        picked_ids = {p.get("id") for p in picked}
+        by_topic = {(e.get("topic") or "").lower(): e for e in entries}
+        for p in list(picked):
+            for linked_topic in (p.get("links") or []):
+                cand = by_topic.get(linked_topic.lower())
+                if cand and cand.get("id") not in picked_ids:
+                    picked.append(cand)
+                    picked_ids.add(cand.get("id"))
+                    if len(picked) >= limit:
+                        break
+            if len(picked) >= limit:
+                break
+    return picked[:limit]
 
 
 def format_fairy_grounding(
@@ -400,10 +417,13 @@ def build_knowledge_markdown(entries: list[dict[str, Any]]) -> str:
     for item in entries:
         ts = _dt.datetime.fromtimestamp(item.get("updated_at") or 0).strftime("%Y-%m-%d %H:%M")
         origin = item.get("origin") or "web"
+        revs = int(item.get("revisions") or 1)
         lines.append(f"## {item.get('topic', 'Sin tema')}")
-        lines.append(f"- **Actualizado:** `{ts}` · **Origen:** `{origin}`")
+        lines.append(f"- **Actualizado:** `{ts}` · **Origen:** `{origin}` · **Revisión:** `v{revs}`")
         if item.get("tags"):
             lines.append(f"- **Etiquetas:** `{item['tags']}`")
+        if item.get("links"):
+            lines.append(f"- **Relacionado (A-MEM):** {', '.join(f'`{lnk}`' for lnk in item['links'][:4])}")
         lines.append("")
         lines.append((item.get("summary") or "").strip())
         sources = item.get("sources") or []

@@ -80,6 +80,46 @@ TOOLS = [
         "description": "Launch all unblocked Kanban DAG tasks in the active project whose dependencies are satisfied.",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swarm_chat_read",
+        "description": "Read recent messages from Chat Estudio (including Fairy Local web research and Cloud Codex replies).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swarm_inbox_read",
+        "description": "Read pending messages sent to UNIT-00 Antigravity Supervisor in Chat Estudio.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"pending_only": {"type": "boolean", "default": True}},
+        },
+    },
+    {
+        "name": "swarm_supervisor_reply",
+        "description": "Post an official UNIT-00 Antigravity Supervisor reply directly into Chat Estudio (and optionally teach Fairy an ACE rule).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "content": {"type": "string"},
+                "inbox_id": {"type": "string"},
+                "save_as_rule": {"type": "boolean", "default": False},
+                "rule_topic": {"type": "string"},
+            },
+            "required": ["content"],
+        },
+    },
+    {
+        "name": "swarm_knowledge_add",
+        "description": "Consolidate a new fact or ACE procedural rule into UNIT-06 Fairy Local's persistent KNOWLEDGE.md.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "topic": {"type": "string"},
+                "summary": {"type": "string"},
+                "tags": {"type": "string", "default": "supervisor,ace"},
+            },
+            "required": ["topic", "summary"],
+        },
+    },
 ]
 
 
@@ -151,6 +191,34 @@ def call_tool(name: str, args: dict[str, Any]) -> Any:
         )
     if name == "swarm_run_dag":
         return http_json("/api/kanban/run-ready", method="POST")
+    if name == "swarm_chat_read":
+        st = http_json("/api/state")
+        return {"project": st.get("active_project"), "chat_messages": st.get("chat_messages", [])[-20:]}
+    if name == "swarm_inbox_read":
+        pending = "true" if args.get("pending_only", True) else "false"
+        return http_json(f"/api/supervisor/inbox?pending={pending}")
+    if name == "swarm_supervisor_reply":
+        return http_json(
+            "/api/supervisor/reply",
+            method="POST",
+            body={
+                "content": args["content"],
+                "inbox_id": args.get("inbox_id"),
+                "save_as_rule": bool(args.get("save_as_rule", False)),
+                "rule_topic": args.get("rule_topic"),
+            },
+        )
+    if name == "swarm_knowledge_add":
+        return http_json(
+            "/api/knowledge",
+            method="POST",
+            body={
+                "topic": args["topic"],
+                "summary": args["summary"],
+                "tags": args.get("tags", "supervisor,ace"),
+                "origin": "antigravity-mcp",
+            },
+        )
     raise ValueError(f"Tool desconocida: {name}")
 
 

@@ -27,12 +27,15 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+import cognitive_ops
 import db
 import docs_ops
 import git_ops
 import ollama_ops
 import preview_ops
 import web_ops
+
+ANTIGRAVITY_MCP_CONFIG = Path.home() / ".gemini" / "config" / "mcp_config.json"
 
 APP_DIR = Path(__file__).resolve().parent
 STATIC_DIR = APP_DIR / "static"
@@ -485,6 +488,7 @@ class SlotRuntime:
     last_message: str = ""
     web_sources: list[dict[str, str]] = field(default_factory=list)
     learned_entry_id: str = ""
+    cognitive_mode: str = ""
     events: list[dict[str, Any]] = field(default_factory=list)
     process: asyncio.subprocess.Process | None = None
     done_event: asyncio.Event | None = None
@@ -520,6 +524,7 @@ class SlotRuntime:
             "last_message": self.last_message,
             "web_sources": self.web_sources,
             "learned_entry_id": self.learned_entry_id,
+            "cognitive_mode": self.cognitive_mode,
             "events": self.events[-120:],
             "auth": self.auth,
         }
@@ -643,8 +648,18 @@ class SwarmHub:
                     "runtime": self.runtimes[s["id"]].to_public(),
                 }
             )
+        inbox = db.list_supervisor_inbox(20)
+        mcp_registered = False
+        if ANTIGRAVITY_MCP_CONFIG.exists():
+            try:
+                mcp_registered = "eter-swarm" in ANTIGRAVITY_MCP_CONFIG.read_text(encoding="utf-8")
+            except OSError:
+                pass
+        gemini_key = bool(os.environ.get("GEMINI_API_KEY") or self.config.get("gemini_api_key"))
+        # Never expose raw API key to frontend snapshot
+        safe_cfg = {k: v for k, v in self.config.items() if k != "gemini_api_key"}
         return {
-            "config": self.config,
+            "config": safe_cfg,
             "active_project": proj,
             "projects": db.list_projects(),
             "docs": docs_ops.read_all_docs(pid),
@@ -654,6 +669,12 @@ class SwarmHub:
             "pipelines": db.list_pipelines(15, project_id=pid),
             "chat_messages": db.list_chat_messages(pid, 80),
             "knowledge": db.list_knowledge_entries(40),
+            "supervisor_inbox": inbox,
+            "antigravity_bridge": {
+                "mcp_registered": mcp_registered,
+                "gemini_api_configured": gemini_key,
+                "pending_count": sum(1 for x in inbox if x.get("status") == "pending"),
+            },
             "previews": self.previews.status_all(),
             "game_mode": ollama_ops.is_game_mode_active(),
             "codex_bin": CODEX_BIN,
@@ -678,6 +699,7 @@ class SwarmHub:
         kanban_id: str | None = None,
         web_mode: str = "auto",
         auto_learn: bool = True,
+        cognitive_mode: str = "auto",
         raw_user_query: str = "",
     ) -> dict[str, Any]:
         scfg = self.get_slot_cfg(slot_id)
@@ -758,6 +780,7 @@ class SwarmHub:
         rt.last_message = ""
         rt.web_sources = []
         rt.learned_entry_id = ""
+        rt.cognitive_mode = ""
         rt.done_event = asyncio.Event()
         rt.events = [
             {
@@ -793,6 +816,7 @@ class SwarmHub:
                     proj["id"],
                     web_mode=web_mode,
                     auto_learn=auto_learn,
+                    cognitive_mode=cognitive_mode,
                     raw_user_query=raw_user_query or prompt,
                 )
             )
@@ -813,6 +837,44 @@ class SwarmHub:
             "worktree_branch": wt_branch,
         }
 
+    def save_consolidated_knowledge(
+        self,
+        topic: str,
+        summary: str,
+        sources: list[dict[str, str]] | None = None,
+        tags: str = "web,fairy",
+        origin: str = "auto-web",
+    ) -> dict[str, Any]:
+        """A-MEM / Mem0 consolidation: merge into existing similar topic + compute Zettelkasten links."""
+        existing_all = db.list_knowledge_entries(80)
+        match = cognitive_ops.find_similar_knowledge_entry(existing_all, topic)
+        if match:
+            entry_id = match["id"]
+            revs = int(match.get("revisions") or 1) + 1
+            merged_sources = cognitive_ops.merge_sources(match.get("sources") or [], sources or [])
+            merged_tags = ",".join(sorted({t.strip() for t in f"{match.get('tags', '')},{tags}".split(",") if t.strip()}))
+        else:
+            entry_id = uuid.uuid4().hex[:10]
+            revs = 1
+            merged_sources = (sources or [])[:6]
+            merged_tags = tags
+
+        links = cognitive_ops.compute_knowledge_links(existing_all, topic, summary, exclude_id=entry_id, limit=3)
+        entry = db.upsert_knowledge_entry(
+            {
+                "id": entry_id,
+                "topic": topic[:130].strip(),
+                "summary": summary[:1500].strip(),
+                "sources": merged_sources,
+                "tags": merged_tags,
+                "origin": origin,
+                "revisions": revs,
+                "links": links,
+            }
+        )
+        web_ops.sync_knowledge_markdown(db.list_knowledge_entries(80), docs_ops.KNOWLEDGE_FILE)
+        return entry
+
     async def _run_ollama(
         self,
         rt: SlotRuntime,
@@ -823,50 +885,150 @@ class SwarmHub:
         project_id: str,
         web_mode: str = "auto",
         auto_learn: bool = True,
+        cognitive_mode: str = "auto",
         raw_user_query: str = "",
     ) -> None:
         loop = asyncio.get_running_loop()
         q: asyncio.Queue[tuple[str, dict[str, int] | None] | None] = asyncio.Queue()
 
-        # 1. Recall relevant persistent knowledge & optionally search live Web
+        async def _emit_tool(msg: str) -> None:
+            ev = {"ts": time.time(), "kind": "tool", "text": msg}
+            rt.events.append(ev)
+            await self.broadcast({"type": "slot_event", "slot_id": rt.slot_id, "event": ev})
+
+        def _emit_tool_threadsafe(msg: str) -> None:
+            asyncio.run_coroutine_threadsafe(_emit_tool(msg), loop)
+
         query_for_tools = (raw_user_query or prompt).strip()
+        cmd, cmd_body = cognitive_ops.parse_cognitive_command(query_for_tools)
+
+        # Fast path: /regla <lección> saves an ACE procedural rule directly into Fairy's Brain
+        if cmd == "rule" and cmd_body:
+            entry = self.save_consolidated_knowledge(
+                topic=f"Regla ACE: {cmd_body[:80]}",
+                summary=cmd_body,
+                sources=[],
+                tags="regla,ace,fairy",
+                origin="ace-rule",
+            )
+            rt.learned_entry_id = entry["id"]
+            rt.cognitive_mode = "ACE Regla"
+            rt.last_message = f"Regla procedural guardada en mi memoria (`KNOWLEDGE.md`, v{entry['revisions']}):\n\n> {cmd_body}\n\nLa aplicaré automáticamente en futuras respuestas."
+            rt.status = "done"
+            rt.exit_code = 0
+            rt.finished_at = time.time()
+            await self.broadcast({"type": "slot_update", "slot": rt.to_public()})
+            if rt.done_event:
+                rt.done_event.set()
+            return
+
+        # 1. Resolve 2026 Cognitive Mode (AdaMEM / AutoThink)
+        eff_mode = cognitive_ops.resolve_cognitive_mode(query_for_tools, requested_mode=cognitive_mode, web_mode=web_mode)
+        mode_labels = {"fast": "Rápido", "reflect": "Reflexión (Crítico)", "deep": "Deep Research"}
+        rt.cognitive_mode = mode_labels.get(eff_mode, eff_mode)
+
+        # 2. Recall persistent A-MEM + ACE knowledge
         all_knowledge = db.list_knowledge_entries(60)
         recalled = web_ops.recall_knowledge(all_knowledge, query_for_tools, limit=4)
 
-        do_search, search_q, force_learn = web_ops.should_search_web(query_for_tools, web_mode=web_mode)
+        # 3. rStar Safe Python Math Verifier
+        extra_tools_blocks: list[str] = []
+        math_hits = cognitive_ops.verify_safe_math(query_for_tools)
+        if math_hits:
+            await _emit_tool("Verificador Python (rStar): " + ", ".join(f"{m['expr']} = {m['result']}" for m in math_hits))
+            extra_tools_blocks.append(
+                "[VERIFICADOR PYTHON (rStar) · Cálculos exactos verificados]\n"
+                + "\n".join(f"- `{m['expr']}` = **{m['result']}**" for m in math_hits)
+            )
+
+        # 4. SmallCode / smolagents Compound Local Repo Inspector
+        if cognitive_ops.should_inspect_repo(query_for_tools):
+            await _emit_tool(f"Herramienta Repo Local: inspeccionando {eff_cwd.name}...")
+            repo_ctx = await loop.run_in_executor(None, cognitive_ops.inspect_repo_context, str(eff_cwd), query_for_tools)
+            if repo_ctx.get("used"):
+                extra_tools_blocks.append(repo_ctx["summary"])
+                rt.cognitive_mode += " + Repo"
+
+        # 5. Web Research: Deep Research (TTD-DR) vs Fast Web Lookup
         web_sources: list[dict[str, str]] = []
-        if do_search:
-            ev = {"ts": time.time(), "kind": "tool", "text": f"Buscando en la web: «{search_q[:100]}»..."}
-            rt.events.append(ev)
-            await self.broadcast({"type": "slot_event", "slot_id": rt.slot_id, "event": ev})
-            web_ctx = await loop.run_in_executor(None, web_ops.gather_web_context, query_for_tools, web_mode, 5)
-            web_sources = web_ctx.get("sources") or []
+        search_q = cmd_body or query_for_tools
+        force_learn = cmd in ("learn", "deep")
+        if eff_mode == "deep" and web_mode != "off":
+            deep_ctx = await loop.run_in_executor(
+                None,
+                cognitive_ops.run_deep_research,
+                query_for_tools,
+                model,
+                _emit_tool_threadsafe,
+                2,
+            )
+            web_sources = deep_ctx.get("sources") or []
             rt.web_sources = web_sources
-            force_learn = force_learn or bool(web_ctx.get("force_learn"))
-            ev2 = {
-                "ts": time.time(),
-                "kind": "tool",
-                "text": (
-                    f"Web: {len(web_sources)} fuente(s) consultada(s) · sintetizando respuesta..."
+            await _emit_tool(
+                f"Deep Research listo: {len(web_sources)} fuentes ({deep_ctx.get('pages_read', 0)} páginas completas) · sintetizando..."
+            )
+        else:
+            do_search, sq, fl = web_ops.should_search_web(query_for_tools, web_mode=web_mode)
+            if sq:
+                search_q = sq
+            force_learn = force_learn or fl
+            if do_search:
+                await _emit_tool(f"Buscando en la web: «{search_q[:96]}»...")
+                web_ctx = await loop.run_in_executor(None, web_ops.gather_web_context, query_for_tools, web_mode, 5)
+                web_sources = web_ctx.get("sources") or []
+                rt.web_sources = web_sources
+                force_learn = force_learn or bool(web_ctx.get("force_learn"))
+                await _emit_tool(
+                    f"Web: {len(web_sources)} fuente(s) consultada(s) · sintetizando..."
                     if web_sources
                     else "Web: sin resultados directos · respondiendo con memoria local"
-                ),
-            }
-            rt.events.append(ev2)
-            await self.broadcast({"type": "slot_event", "slot_id": rt.slot_id, "event": ev2})
+                )
 
         grounding = web_ops.format_fairy_grounding(recalled, web_sources)
+        if extra_tools_blocks:
+            grounding += "\n\n" + "\n\n".join(extra_tools_blocks)
+
         sys_prompt = (
-            "Eres UNIT-06 · Fairy Local, asistente técnico local rápido corriendo en Ollama (RTX 3050) "
-            "bajo el Supervisor Antigravity dentro de .eter Swarm. Responde en español, claro, preciso y bien estructurado en Markdown.\n"
-            "Tienes acceso a búsqueda web en vivo y a una base de conocimiento persistente (`KNOWLEDGE.md`). "
-            "Si recibes resultados web, prioriza esos datos actualizados sobre tu entrenamiento antiguo y cita las fuentes con [1], [2], etc.\n\n"
+            "Eres UNIT-06 · Fairy Local, agente cognitivo local de última generación corriendo en Ollama (RTX 3050) "
+            "bajo el Supervisor Antigravity dentro de .eter Swarm. Responde en español, claro, preciso y en Markdown.\n"
+            "Prioriza siempre los datos de herramientas locales, cálculos verificados, memoria `KNOWLEDGE.md` y fuentes web en vivo "
+            "(citando como [1], [2]). Nunca inventes resultados, fechas ni archivos que no hayas verificado.\n\n"
             f"{grounding}"
         )
 
-        # Strip explicit slash prefix from prompt sent to LLM
-        _, clean_user_prompt = web_ops.parse_chat_command(prompt)
+        _, clean_user_prompt = cognitive_ops.parse_cognitive_command(prompt)
         final_prompt = clean_user_prompt or prompt
+
+        # 6. OptiLLM CoT Reflection (Draft -> Auto-Critic -> Streamed Final Polish)
+        if eff_mode == "reflect":
+            await _emit_tool("Reflexión (OptiLLM) 1/2 · Generando borrador técnico interno...")
+
+            def _draft_worker() -> str:
+                buf_d: list[str] = []
+                for p, _ in ollama_ops.stream_ollama_chat(
+                    model=model,
+                    prompt=final_prompt,
+                    system_prompt=sys_prompt + "\n\nGenera un borrador técnico conciso y estructurado.",
+                    cwd=str(eff_cwd),
+                ):
+                    if p:
+                        buf_d.append(p)
+                return "".join(buf_d).strip()
+
+            draft_text = ""
+            try:
+                draft_text = await loop.run_in_executor(None, _draft_worker)
+            except Exception:
+                draft_text = ""
+
+            if draft_text:
+                await _emit_tool("Reflexión (OptiLLM) 2/2 · Auto-Crítico verificando lógica, código y precisión...")
+                final_prompt = (
+                    f"Pregunta original del usuario:\n{final_prompt}\n\n"
+                    f"Borrador inicial:\n{draft_text[:2800]}\n\n"
+                    "Actúa ahora como Auto-Crítico riguroso: corrige cualquier imprecisión lógica, de código, "
+                    "aritmética o de contexto; elimina relleno y entrega únicamente la versión final mejorada y verificada."
+                )
 
         def worker() -> None:
             try:
@@ -917,27 +1079,27 @@ class SwarmHub:
             if rt.status not in ("error", "stopped"):
                 rt.status = "done"
                 rt.exit_code = 0
-                # 2. Self-update Fairy's persistent knowledge base when web research succeeded
+                # 7. A-MEM / Mem0 self-consolidating knowledge update
                 if rt.last_message and ((web_sources and auto_learn) or force_learn):
                     topic_label = (search_q or query_for_tools)[:110].strip()
-                    entry = db.upsert_knowledge_entry(
-                        {
-                            "id": uuid.uuid4().hex[:10],
-                            "topic": topic_label,
-                            "summary": rt.last_message[:1400],
-                            "sources": web_sources[:5],
-                            "tags": "web,fairy" if web_sources else "memoria,fairy",
-                            "origin": "learn-cmd" if force_learn else "auto-web",
-                        }
+                    entry = self.save_consolidated_knowledge(
+                        topic=topic_label,
+                        summary=rt.last_message[:1400],
+                        sources=web_sources[:6],
+                        tags="deep,web,fairy" if eff_mode == "deep" else ("web,fairy" if web_sources else "memoria,fairy"),
+                        origin="deep-research" if eff_mode == "deep" else ("learn-cmd" if force_learn else "auto-web"),
                     )
                     rt.learned_entry_id = entry["id"]
-                    web_ops.sync_knowledge_markdown(db.list_knowledge_entries(80), docs_ops.KNOWLEDGE_FILE)
-                    ev_k = {"ts": time.time(), "kind": "system", "text": f"Conocimiento de Fairy actualizado: «{topic_label[:64]}»"}
+                    ev_k = {
+                        "ts": time.time(),
+                        "kind": "system",
+                        "text": f"Conocimiento consolidado (v{entry['revisions']}): «{topic_label[:60]}»",
+                    }
                     rt.events.append(ev_k)
                 ev = {
                     "ts": time.time(),
                     "kind": "system",
-                    "text": f"Ollama completado (in:{rt.usage.get('input_tokens', 0)} · out:{rt.usage.get('output_tokens', 0)} · $0)",
+                    "text": f"Ollama [{rt.cognitive_mode}] completado (in:{rt.usage.get('input_tokens', 0)} · out:{rt.usage.get('output_tokens', 0)} · $0)",
                 }
                 rt.events.append(ev)
         except Exception as exc:
@@ -1539,6 +1701,19 @@ class ChatReq(BaseModel):
     images: list[str] = Field(default_factory=list)
     web_mode: str = "auto"
     auto_learn: bool = True
+    cognitive_mode: str = "auto"
+
+
+class SupervisorReplyReq(BaseModel):
+    content: str = Field(..., min_length=1)
+    inbox_id: str | None = None
+    save_as_rule: bool = False
+    rule_topic: str | None = None
+
+
+class GeminiKeyReq(BaseModel):
+    api_key: str = ""
+    model: str = "gemini-2.5-flash"
 
 
 class KnowledgeCreateReq(BaseModel):
@@ -1690,18 +1865,41 @@ async def api_custom_theme(req: CustomThemeReq) -> dict[str, Any]:
     return {"ok": True, "custom_theme": cleaned}
 
 
+def _call_gemini_supervisor_sync(api_key: str, model: str, system_prompt: str, prompt: str) -> str:
+    """Optional live Gemini API call for UNIT-00 · Antigravity Supervisor when GEMINI_API_KEY is set."""
+    import urllib.request
+
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+    payload = {
+        "system_instruction": {"parts": [{"text": system_prompt}]},
+        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+    }
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        method="POST",
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=45.0) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    cands = data.get("candidates") or []
+    parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
+    return "".join(p.get("text", "") for p in parts).strip()
+
+
 @app.post("/api/chat")
 async def api_chat_send(req: ChatReq) -> dict[str, Any]:
     proj = hub.active_project()
     pid = proj["id"]
     prev_msgs = db.list_chat_messages(pid, 12)[-6:]
+    raw_msg = req.message.strip()
     user_msg = db.add_chat_message(
         {
             "id": uuid.uuid4().hex[:10],
             "project_id": pid,
             "role": "user",
             "slot_id": None,
-            "content": req.message.strip(),
+            "content": raw_msg,
         }
     )
     await hub.broadcast({"type": "state", "state": hub.snapshot()})
@@ -1709,14 +1907,87 @@ async def api_chat_send(req: ChatReq) -> dict[str, Any]:
     # Build lightweight recent conversation context so Studio Chat feels truly conversational
     history_lines = []
     for m in prev_msgs:
-        who = "Usuario" if m["role"] == "user" else f"Asistente (Slot {m.get('slot_id')})"
+        who = (
+            "Usuario"
+            if m["role"] == "user"
+            else ("UNIT-00 · Antigravity Supervisor" if m.get("slot_id") == 0 else f"Asistente (Slot {m.get('slot_id')})")
+        )
         history_lines.append(f"{who}: {(m.get('content') or '')[:400]}")
-    chat_prompt = req.message.strip()
+    chat_prompt = raw_msg
     if history_lines and not req.resume:
         chat_prompt = "Historial reciente del chat:\n" + "\n".join(history_lines) + "\n\nMensaje actual del usuario:\n" + chat_prompt
 
+    target_slots = list(req.slots)
+    low_msg = raw_msg.lower()
+    if (low_msg.startswith("@antigravity") or low_msg.startswith("@supervisor")) and 0 not in target_slots:
+        target_slots = [0]
+
     launched, errors = [], []
-    for sid in req.slots:
+    for sid in target_slots:
+        if int(sid) == 0:
+            # UNIT-00 · Antigravity Supervisor native bridge (MCP Inbox + optional Gemini Live API)
+            inbox_item = db.add_supervisor_inbox(
+                {
+                    "id": uuid.uuid4().hex[:10],
+                    "project_id": pid,
+                    "message": raw_msg,
+                    "status": "pending",
+                }
+            )
+            send_desktop_notify("UNIT-00 · Antigravity Supervisor", f"Mensaje en Chat Estudio: {raw_msg[:110]}")
+            api_key = os.environ.get("GEMINI_API_KEY") or hub.config.get("gemini_api_key") or ""
+            g_model = hub.config.get("gemini_model") or "gemini-2.5-flash"
+            if api_key:
+                async def _run_gemini_sup(iid: str, p_id: str, prompt_txt: str, key: str, mdl: str) -> None:
+                    loop = asyncio.get_running_loop()
+                    ctx_doc = docs_ops.build_injected_context(p_id, proj["name"], max_chars=2600)
+                    sys_p = (
+                        "Eres UNIT-00 · Antigravity Supervisor dentro de .eter Swarm, dirigiendo a las 6 unidades "
+                        "(UNIT-01..05 Cloud Codex + UNIT-06 Fairy Local). Responde en español, técnico, directo y en Markdown.\n\n"
+                        f"{ctx_doc}"
+                    )
+                    try:
+                        reply_txt = await loop.run_in_executor(None, _call_gemini_supervisor_sync, key, mdl, sys_p, prompt_txt)
+                    except Exception as exc:
+                        reply_txt = f"Error llamando a Gemini Live ({mdl}): {exc}\n\nEl mensaje sigue en tu buzón MCP (`#{iid}`)."
+                    db.resolve_supervisor_inbox(iid, reply_txt)
+                    db.add_chat_message(
+                        {
+                            "id": uuid.uuid4().hex[:10],
+                            "project_id": p_id,
+                            "role": "assistant",
+                            "slot_id": 0,
+                            "model": mdl,
+                            "cognitive_mode": "Supervisor Live",
+                            "content": reply_txt,
+                        }
+                    )
+                    await hub.broadcast({"type": "state", "state": hub.snapshot()})
+
+                asyncio.create_task(_run_gemini_sup(inbox_item["id"], pid, chat_prompt, api_key, g_model))
+                launched.append({"slot_id": 0, "mode": "gemini-live", "inbox_id": inbox_item["id"]})
+            else:
+                db.add_chat_message(
+                    {
+                        "id": uuid.uuid4().hex[:10],
+                        "project_id": pid,
+                        "role": "assistant",
+                        "slot_id": 0,
+                        "model": "antigravity-mcp",
+                        "cognitive_mode": "Buzón MCP",
+                        "content": (
+                            f"**Recibido en el buzón de Antigravity Supervisor** (`#{inbox_item['id']}`).\n\n"
+                            "- El servidor MCP `eter-swarm` está conectado a tu sesión de Antigravity.\n"
+                            "- Dime en nuestra ventana de Antigravity *\"revisa el buzón de Swarm\"* (o ejecuta `eter-swarm reply \"...\"`) "
+                            "y mi respuesta aparecerá directo aquí como **UNIT-00 · Antigravity**.\n"
+                            "- *(Opcional)* Si quieres respuestas automáticas 24/7 sin cambiar de ventana, añade una `GEMINI_API_KEY` en **Supervisor, Temas & MCP**."
+                        ),
+                    }
+                )
+                await hub.broadcast({"type": "state", "state": hub.snapshot()})
+                launched.append({"slot_id": 0, "mode": "mcp-inbox", "inbox_id": inbox_item["id"]})
+            continue
+
         try:
             r = await hub.dispatch_slot(
                 slot_id=int(sid),
@@ -1729,7 +2000,8 @@ async def api_chat_send(req: ChatReq) -> dict[str, Any]:
                 auto_route=True,
                 web_mode=req.web_mode,
                 auto_learn=req.auto_learn,
-                raw_user_query=req.message.strip(),
+                cognitive_mode=req.cognitive_mode,
+                raw_user_query=raw_msg,
             )
             launched.append(r)
 
@@ -1749,6 +2021,7 @@ async def api_chat_send(req: ChatReq) -> dict[str, Any]:
                         "content": text,
                         "sources": rt.web_sources,
                         "learned_id": rt.learned_entry_id,
+                        "cognitive_mode": rt.cognitive_mode,
                     }
                 )
                 await hub.broadcast({"type": "state", "state": hub.snapshot()})
@@ -1770,6 +2043,64 @@ async def api_chat_send(req: ChatReq) -> dict[str, Any]:
     return {"ok": True, "user_message": user_msg, "launched": launched, "errors": errors}
 
 
+@app.get("/api/supervisor/inbox")
+async def api_supervisor_inbox(pending: bool = False) -> dict[str, Any]:
+    return {"inbox": db.list_supervisor_inbox(30, only_pending=pending)}
+
+
+@app.post("/api/supervisor/reply")
+async def api_supervisor_reply(req: SupervisorReplyReq) -> dict[str, Any]:
+    """Post an official UNIT-00 · Antigravity Supervisor reply directly into Chat Estudio."""
+    proj = hub.active_project()
+    pid = proj["id"]
+    if req.inbox_id:
+        db.resolve_supervisor_inbox(req.inbox_id, req.content.strip())
+    else:
+        pending = db.list_supervisor_inbox(5, only_pending=True)
+        if pending:
+            db.resolve_supervisor_inbox(pending[0]["id"], req.content.strip())
+
+    learned_id = ""
+    if req.save_as_rule:
+        entry = hub.save_consolidated_knowledge(
+            topic=req.rule_topic or f"Directriz Supervisor: {req.content.strip()[:70]}",
+            summary=req.content.strip(),
+            sources=[],
+            tags="regla,ace,supervisor",
+            origin="antigravity-supervisor",
+        )
+        learned_id = entry["id"]
+
+    msg = db.add_chat_message(
+        {
+            "id": uuid.uuid4().hex[:10],
+            "project_id": pid,
+            "role": "assistant",
+            "slot_id": 0,
+            "model": "Antigravity",
+            "effort": "supervisor",
+            "cognitive_mode": "Supervisor",
+            "learned_id": learned_id,
+            "content": req.content.strip(),
+        }
+    )
+    await hub.broadcast({"type": "state", "state": hub.snapshot()})
+    return {"ok": True, "message": msg, "learned_id": learned_id}
+
+
+@app.post("/api/supervisor/gemini-key")
+async def api_supervisor_gemini_key(req: GeminiKeyReq) -> dict[str, Any]:
+    hub.config["gemini_api_key"] = req.api_key.strip()
+    hub.config["gemini_model"] = req.model.strip() or "gemini-2.5-flash"
+    save_config(hub.config)
+    try:
+        os.chmod(CONFIG_FILE, 0o600)
+    except OSError:
+        pass
+    await hub.broadcast({"type": "state", "state": hub.snapshot()})
+    return {"ok": True, "configured": bool(hub.config["gemini_api_key"]), "model": hub.config["gemini_model"]}
+
+
 @app.get("/api/knowledge")
 async def api_knowledge_list() -> dict[str, Any]:
     return {"entries": db.list_knowledge_entries(60)}
@@ -1777,17 +2108,13 @@ async def api_knowledge_list() -> dict[str, Any]:
 
 @app.post("/api/knowledge")
 async def api_knowledge_add(req: KnowledgeCreateReq) -> dict[str, Any]:
-    entry = db.upsert_knowledge_entry(
-        {
-            "id": uuid.uuid4().hex[:10],
-            "topic": req.topic,
-            "summary": req.summary,
-            "sources": req.sources,
-            "tags": req.tags,
-            "origin": req.origin,
-        }
+    entry = hub.save_consolidated_knowledge(
+        topic=req.topic,
+        summary=req.summary,
+        sources=req.sources,
+        tags=req.tags,
+        origin=req.origin,
     )
-    web_ops.sync_knowledge_markdown(db.list_knowledge_entries(80), docs_ops.KNOWLEDGE_FILE)
     await hub.broadcast({"type": "state", "state": hub.snapshot()})
     return {"ok": True, "entry": entry}
 
@@ -1828,17 +2155,13 @@ async def api_knowledge_learn(req: KnowledgeLearnReq) -> dict[str, Any]:
     if not summary_text:
         summary_text = "\n".join(f"- **{s['title']}**: {s['snippet']} ({s['url']})" for s in sources[:4])
 
-    entry = db.upsert_knowledge_entry(
-        {
-            "id": uuid.uuid4().hex[:10],
-            "topic": topic[:120],
-            "summary": summary_text[:1500],
-            "sources": sources[:5],
-            "tags": "web,learn,fairy",
-            "origin": "learn-web",
-        }
+    entry = hub.save_consolidated_knowledge(
+        topic=topic[:120],
+        summary=summary_text[:1500],
+        sources=sources[:6],
+        tags="web,learn,fairy",
+        origin="learn-web",
     )
-    web_ops.sync_knowledge_markdown(db.list_knowledge_entries(80), docs_ops.KNOWLEDGE_FILE)
     await hub.broadcast({"type": "state", "state": hub.snapshot()})
     return {"ok": True, "entry": entry}
 

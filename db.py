@@ -96,6 +96,7 @@ def init_db(db_path: Path | None = None, default_cwd: str | None = None) -> None
                 content TEXT NOT NULL,
                 sources_json TEXT DEFAULT '[]',
                 learned_id TEXT DEFAULT '',
+                cognitive_mode TEXT DEFAULT '',
                 created_at REAL NOT NULL
             );
             CREATE TABLE IF NOT EXISTS knowledge_entries (
@@ -105,7 +106,18 @@ def init_db(db_path: Path | None = None, default_cwd: str | None = None) -> None
                 sources_json TEXT DEFAULT '[]',
                 tags TEXT DEFAULT '',
                 origin TEXT DEFAULT 'auto-web',
+                revisions INTEGER DEFAULT 1,
+                links_json TEXT DEFAULT '[]',
                 updated_at REAL NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS supervisor_inbox (
+                id TEXT PRIMARY KEY,
+                project_id TEXT DEFAULT 'eter-swarm',
+                message TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                reply TEXT DEFAULT '',
+                created_at REAL NOT NULL,
+                answered_at REAL
             );
             """
         )
@@ -119,6 +131,9 @@ def init_db(db_path: Path | None = None, default_cwd: str | None = None) -> None
             ("pipelines", "project_id", "ALTER TABLE pipelines ADD COLUMN project_id TEXT DEFAULT 'eter-swarm'"),
             ("chat_messages", "sources_json", "ALTER TABLE chat_messages ADD COLUMN sources_json TEXT DEFAULT '[]'"),
             ("chat_messages", "learned_id", "ALTER TABLE chat_messages ADD COLUMN learned_id TEXT DEFAULT ''"),
+            ("chat_messages", "cognitive_mode", "ALTER TABLE chat_messages ADD COLUMN cognitive_mode TEXT DEFAULT ''"),
+            ("knowledge_entries", "revisions", "ALTER TABLE knowledge_entries ADD COLUMN revisions INTEGER DEFAULT 1"),
+            ("knowledge_entries", "links_json", "ALTER TABLE knowledge_entries ADD COLUMN links_json TEXT DEFAULT '[]'"),
         ):
             cols = {r["name"] for r in con.execute(f"PRAGMA table_info({tbl})").fetchall()}
             if col not in cols:
@@ -393,15 +408,16 @@ def add_chat_message(msg: dict[str, Any], db_path: Path | None = None) -> dict[s
         "content": msg["content"],
         "sources_json": json.dumps(sources, ensure_ascii=False),
         "learned_id": msg.get("learned_id", ""),
+        "cognitive_mode": msg.get("cognitive_mode", ""),
         "created_at": msg.get("created_at", time.time()),
     }
     with _conn(db_path) as con:
         con.execute(
             """
             INSERT OR REPLACE INTO chat_messages (
-                id, project_id, role, slot_id, model, effort, content, sources_json, learned_id, created_at
+                id, project_id, role, slot_id, model, effort, content, sources_json, learned_id, cognitive_mode, created_at
             ) VALUES (
-                :id, :project_id, :role, :slot_id, :model, :effort, :content, :sources_json, :learned_id, :created_at
+                :id, :project_id, :role, :slot_id, :model, :effort, :content, :sources_json, :learned_id, :cognitive_mode, :created_at
             )
             """,
             rec,
@@ -435,6 +451,7 @@ def clear_chat_messages(project_id: str, db_path: Path | None = None) -> None:
 
 def upsert_knowledge_entry(entry: dict[str, Any], db_path: Path | None = None) -> dict[str, Any]:
     sources = entry.get("sources") or []
+    links = entry.get("links") or []
     rec = {
         "id": entry["id"],
         "topic": (entry.get("topic") or "Conocimiento").strip()[:160],
@@ -442,21 +459,24 @@ def upsert_knowledge_entry(entry: dict[str, Any], db_path: Path | None = None) -
         "sources_json": json.dumps(sources, ensure_ascii=False),
         "tags": (entry.get("tags") or "").strip()[:160],
         "origin": entry.get("origin", "auto-web"),
+        "revisions": int(entry.get("revisions") or 1),
+        "links_json": json.dumps(links, ensure_ascii=False),
         "updated_at": entry.get("updated_at", time.time()),
     }
     with _conn(db_path) as con:
         con.execute(
             """
             INSERT OR REPLACE INTO knowledge_entries (
-                id, topic, summary, sources_json, tags, origin, updated_at
+                id, topic, summary, sources_json, tags, origin, revisions, links_json, updated_at
             ) VALUES (
-                :id, :topic, :summary, :sources_json, :tags, :origin, :updated_at
+                :id, :topic, :summary, :sources_json, :tags, :origin, :revisions, :links_json, :updated_at
             )
             """,
             rec,
         )
     out = dict(rec)
     out["sources"] = sources
+    out["links"] = links
     return out
 
 
@@ -473,6 +493,10 @@ def list_knowledge_entries(limit: int = 60, db_path: Path | None = None) -> list
             item["sources"] = json.loads(item.get("sources_json") or "[]")
         except ValueError:
             item["sources"] = []
+        try:
+            item["links"] = json.loads(item.get("links_json") or "[]")
+        except ValueError:
+            item["links"] = []
         out.append(item)
     return out
 
@@ -480,4 +504,51 @@ def list_knowledge_entries(limit: int = 60, db_path: Path | None = None) -> list
 def delete_knowledge_entry(entry_id: str, db_path: Path | None = None) -> None:
     with _conn(db_path) as con:
         con.execute("DELETE FROM knowledge_entries WHERE id = ?", (entry_id,))
+
+
+def add_supervisor_inbox(item: dict[str, Any], db_path: Path | None = None) -> dict[str, Any]:
+    rec = {
+        "id": item["id"],
+        "project_id": item.get("project_id", DEFAULT_PROJECT_ID),
+        "message": (item.get("message") or "").strip(),
+        "status": item.get("status", "pending"),
+        "reply": item.get("reply", ""),
+        "created_at": item.get("created_at", time.time()),
+        "answered_at": item.get("answered_at"),
+    }
+    with _conn(db_path) as con:
+        con.execute(
+            """
+            INSERT OR REPLACE INTO supervisor_inbox (
+                id, project_id, message, status, reply, created_at, answered_at
+            ) VALUES (
+                :id, :project_id, :message, :status, :reply, :created_at, :answered_at
+            )
+            """,
+            rec,
+        )
+    return rec
+
+
+def list_supervisor_inbox(limit: int = 30, only_pending: bool = False, db_path: Path | None = None) -> list[dict[str, Any]]:
+    with _conn(db_path) as con:
+        if only_pending:
+            rows = con.execute(
+                "SELECT * FROM supervisor_inbox WHERE status = 'pending' ORDER BY created_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        else:
+            rows = con.execute(
+                "SELECT * FROM supervisor_inbox ORDER BY created_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def resolve_supervisor_inbox(inbox_id: str, reply: str, db_path: Path | None = None) -> None:
+    with _conn(db_path) as con:
+        con.execute(
+            "UPDATE supervisor_inbox SET status = 'answered', reply = ?, answered_at = ? WHERE id = ?",
+            (reply, time.time(), inbox_id),
+        )
 

@@ -66,14 +66,20 @@
     chatFeed: document.getElementById("chatFeed"),
     chatInput: document.getElementById("chatInput"),
     chatTargetSelect: document.getElementById("chatTargetSelect"),
+    chatCognitiveMode: document.getElementById("chatCognitiveMode"),
     chatWebMode: document.getElementById("chatWebMode"),
     chatAutoLearnChk: document.getElementById("chatAutoLearnChk"),
     chatResumeChk: document.getElementById("chatResumeChk"),
+    agBridgeBadge: document.getElementById("agBridgeBadge"),
+    agBridgeDetail: document.getElementById("agBridgeDetail"),
     learnTopicInput: document.getElementById("learnTopicInput"),
     learnTopicBtn: document.getElementById("learnTopicBtn"),
     knowledgeList: document.getElementById("knowledgeList"),
     knowledgeCountBadge: document.getElementById("knowledgeCountBadge"),
     openKnowledgeDocBtn: document.getElementById("openKnowledgeDocBtn"),
+    geminiApiKeyInput: document.getElementById("geminiApiKeyInput"),
+    geminiModelSelect: document.getElementById("geminiModelSelect"),
+    saveGeminiKeyBtn: document.getElementById("saveGeminiKeyBtn"),
     compareGrid: document.getElementById("compareGrid"),
     focusSlotTabs: document.getElementById("focusSlotTabs"),
     focusSplitContainer: document.getElementById("focusSplitContainer"),
@@ -1215,18 +1221,42 @@
 
   function renderKnowledge() {
     if (!state.data || !els.knowledgeList) return;
+    const bridge = state.data.antigravity_bridge || {};
+    if (els.agBridgeBadge) {
+      if (bridge.gemini_api_configured) {
+        els.agBridgeBadge.textContent = "MCP + Gemini Live";
+        els.agBridgeBadge.className = "status-pill status-done";
+      } else if (bridge.mcp_registered) {
+        els.agBridgeBadge.textContent = bridge.pending_count ? `MCP · ${bridge.pending_count} en buzón` : "MCP Conectado";
+        els.agBridgeBadge.className = bridge.pending_count ? "status-pill status-running" : "status-pill status-done";
+      } else {
+        els.agBridgeBadge.textContent = "CLI Listo";
+        els.agBridgeBadge.className = "status-pill status-idle";
+      }
+    }
+    if (els.agBridgeDetail) {
+      els.agBridgeDetail.innerHTML = bridge.gemini_api_configured
+        ? "Supervisor Antigravity responde 24/7 en Chat Estudio + MCP global activo."
+        : "Usa <code>@antigravity</code> o Destino <code>UNIT-00</code> para enviar a mi buzón MCP y responder directo aquí.";
+    }
+
     const entries = state.data.knowledge || [];
     if (els.knowledgeCountBadge) {
       els.knowledgeCountBadge.textContent = `${entries.length} ${entries.length === 1 ? "tema" : "temas"}`;
     }
     if (!entries.length) {
-      els.knowledgeList.innerHTML = `<div style="font-size:12px;color:var(--text-muted);padding:12px 4px;line-height:1.5;">Fairy aún no ha guardado temas nuevos. Pregunta algo actual, usa <code>/web</code> o <code>/aprender</code>, o escribe un tema arriba.</div>`;
+      els.knowledgeList.innerHTML = `<div style="font-size:12px;color:var(--text-muted);padding:12px 4px;line-height:1.5;">Fairy aún no ha guardado temas nuevos. Usa <code>/deep</code>, <code>/regla</code> o escribe un tema arriba para consolidar memoria A-MEM.</div>`;
       return;
     }
     els.knowledgeList.innerHTML = entries
       .map((item) => {
         const dt = item.updated_at ? new Date(item.updated_at * 1000).toLocaleDateString() : "";
         const srcCount = (item.sources || []).length;
+        const revs = Number(item.revisions || 1);
+        const links = Array.isArray(item.links) ? item.links : [];
+        const linksHtml = links.length
+          ? `<div class="knowledge-links">${links.map((l) => `<span class="knowledge-link-chip">↔ ${escapeHtml(l.slice(0, 26))}</span>`).join("")}</div>`
+          : "";
         return `
           <article class="knowledge-card">
             <div class="knowledge-card-head">
@@ -1234,9 +1264,10 @@
               <button class="btn btn-sm btn-ghost" type="button" data-del-knowledge="${escapeHtml(item.id)}" aria-label="Eliminar conocimiento" style="padding:1px 7px;font-size:11px;">×</button>
             </div>
             <div class="knowledge-card-summary">${escapeHtml(item.summary || "")}</div>
+            ${linksHtml}
             <div class="knowledge-card-meta">
-              <span>${escapeHtml(dt)} · ${escapeHtml(item.origin || "web")}</span>
-              <span>${srcCount ? `${srcCount} fuentes` : "local"}</span>
+              <span>${escapeHtml(dt)} · v${revs} · ${escapeHtml(item.origin || "web")}</span>
+              <span>${srcCount ? `${srcCount} fuentes` : "ACE/local"}</span>
             </div>
           </article>`;
       })
@@ -1272,10 +1303,13 @@
     const savedHtml = msgs
       .map((m) => {
         const isUser = m.role === "user";
+        const isSupervisor = !isUser && m.slot_id === 0;
         const slot = m.slot_id ? state.data.slots.find((x) => x.id === m.slot_id) : null;
         const header = isUser
           ? "Tú (Eter)"
-          : `${slot ? `${slot.code} · ${slot.name}` : `Slot ${m.slot_id}`} ${m.model ? `(${m.model})` : ""}`;
+          : isSupervisor
+            ? `UNIT-00 · Antigravity Supervisor ${m.model ? `(${m.model})` : ""}`
+            : `${slot ? `${slot.code} · ${slot.name}` : `Slot ${m.slot_id}`} ${m.model ? `(${m.model})` : ""}`;
         const sources = Array.isArray(m.sources) ? m.sources : [];
         const sourcesHtml = sources.length
           ? `<div class="chat-sources-strip">${sources
@@ -1286,12 +1320,13 @@
               .join("")}</div>`
           : "";
         return `
-          <article class="chat-bubble ${isUser ? "is-user" : ""}">
+          <article class="chat-bubble ${isUser ? "is-user" : ""} ${isSupervisor ? "is-supervisor" : ""}">
             <div class="chat-bubble-meta">
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                 <strong style="color:${isUser ? "inherit" : "var(--accent-2)"};">${escapeHtml(header)}</strong>
+                ${m.cognitive_mode ? `<span class="status-pill status-idle">${escapeHtml(m.cognitive_mode)}</span>` : ""}
                 ${sources.length ? `<span class="status-pill status-done">Web · ${sources.length} fuentes</span>` : ""}
-                ${m.learned_id ? `<span class="status-pill status-running">Conocimiento actualizado</span>` : ""}
+                ${m.learned_id ? `<span class="status-pill status-running">Memoria A-MEM</span>` : ""}
               </div>
               <div class="chat-bubble-actions">
                 <span>${new Date((m.created_at || 0) * 1000).toLocaleTimeString()}</span>
@@ -1650,8 +1685,12 @@
   async function sendStudioChat() {
     const message = els.chatInput.value.trim();
     if (!message) return;
-    const slots = els.chatTargetSelect.value.split(",").map((n) => Number(n.trim())).filter(Boolean);
+    const slots = els.chatTargetSelect.value
+      .split(",")
+      .map((n) => Number(n.trim()))
+      .filter((n) => !Number.isNaN(n));
     const web_mode = els.chatWebMode ? els.chatWebMode.value : "auto";
+    const cognitive_mode = els.chatCognitiveMode ? els.chatCognitiveMode.value : "auto";
     const auto_learn = els.chatAutoLearnChk ? Boolean(els.chatAutoLearnChk.checked) : true;
     els.chatInput.value = "";
     autoResizeChatInput();
@@ -1663,10 +1702,13 @@
           slots,
           resume: Boolean(els.chatResumeChk && els.chatResumeChk.checked),
           web_mode,
+          cognitive_mode,
           auto_learn,
         }),
       });
-      showToast(`Enviado a ${slots.length > 1 ? `Comparar ×${slots.length}` : `Slot ${slots[0]}`}`);
+      showToast(
+        `Enviado a ${slots.length > 1 ? `Comparar ×${slots.length}` : slots[0] === 0 ? "UNIT-00 · Antigravity" : `Slot ${slots[0]}`}`
+      );
     } catch (err) {
       showToast(err.message);
     }
@@ -1729,6 +1771,19 @@
       state.activeDoc = "KNOWLEDGE.md";
       switchView("docs");
       renderProjectsAndDocs();
+    });
+  }
+  if (els.saveGeminiKeyBtn) {
+    els.saveGeminiKeyBtn.addEventListener("click", async () => {
+      await api("/api/supervisor/gemini-key", {
+        method: "POST",
+        body: JSON.stringify({
+          api_key: (els.geminiApiKeyInput?.value || "").trim(),
+          model: els.geminiModelSelect ? els.geminiModelSelect.value : "gemini-2.5-flash",
+        }),
+      });
+      if (els.geminiApiKeyInput) els.geminiApiKeyInput.value = "";
+      showToast("Puente Antigravity actualizado");
     });
   }
 

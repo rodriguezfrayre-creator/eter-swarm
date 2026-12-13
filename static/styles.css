@@ -1098,6 +1098,36 @@ textarea {
   border-color: var(--accent);
 }
 
+.chat-bubble.is-supervisor {
+  border-color: var(--accent-2);
+  background: linear-gradient(135deg, var(--bg-surface) 0%, color-mix(in srgb, var(--accent-soft) 55%, var(--bg-elevated)) 100%);
+}
+
+.bridge-status-card {
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  background: linear-gradient(135deg, var(--bg-inset) 0%, color-mix(in srgb, var(--accent-soft) 35%, var(--bg-inset)) 100%);
+  border: 1px solid var(--border-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.knowledge-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.knowledge-link-chip {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  color: var(--text-muted);
+}
+
 .chat-bubble-body {
   white-space: normal;
   word-break: break-word;
