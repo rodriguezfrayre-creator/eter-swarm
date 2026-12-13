@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """
-.eter Swarm v2 — Multi-Account Codex Supervisor Harness & Mission Control.
-Features: 5 isolated CODEX_HOME slots, SQLite persistence, session resume,
-image attachments (-i), Git Worktrees + diff feedback loop, Kanban board,
-3-stage automatic pipeline (Plan -> Implement -> QA), and Hyprland notify-send.
+.eter Swarm — Phase 1 (MVP Pro + UNIT-06 Fairy Local).
+5 isolated Cloud Codex slots + 1 local Ollama slot (RTX 3050 · $0 · VRAM guard),
+complete Git worktree integration (untracked + commits + conflict pre-check),
+SQLite-persisted pipelines with real QA verdict & auto-repair loop, Quality Gates,
+and quota/429 auto-failover.
 """
 from __future__ import annotations
 
@@ -11,6 +12,7 @@ import asyncio
 import base64
 import json
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -25,6 +27,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 import db
+import git_ops
+import ollama_ops
 
 APP_DIR = Path(__file__).resolve().parent
 STATIC_DIR = APP_DIR / "static"
@@ -33,7 +37,6 @@ PROFILES_DIR = CONFIG_ROOT / "profiles"
 RUNS_DIR = CONFIG_ROOT / "runs"
 UPLOADS_DIR = CONFIG_ROOT / "uploads"
 CONFIG_FILE = CONFIG_ROOT / "config.json"
-WORKTREES_DIR = Path("/tmp/eter-swarm-worktrees")
 ETER_THEME_FILE = Path.home() / ".config" / "eter" / "theme.json"
 GLOBAL_CODEX_MODELS = Path.home() / ".codex" / "models_cache.json"
 CODEX_BIN = shutil.which("codex") or str(Path.home() / ".local" / "bin" / "codex")
@@ -48,6 +51,7 @@ DEFAULT_SLOTS = [
         "name": "Astra Prime",
         "role": "Arquitecto & Planificación",
         "specialty": "architecture",
+        "provider": "codex",
         "accent": "#ff5d8f",
         "model": "",
         "effort": "high",
@@ -60,6 +64,7 @@ DEFAULT_SLOTS = [
         "name": "Hoshimi UI",
         "role": "Frontend & Dirección Visual",
         "specialty": "visual",
+        "provider": "codex",
         "accent": "#f5c451",
         "model": "",
         "effort": "medium",
@@ -72,6 +77,7 @@ DEFAULT_SLOTS = [
         "name": "Silver Core",
         "role": "Backend & Sistemas",
         "specialty": "coding",
+        "provider": "codex",
         "accent": "#6ecbff",
         "model": "",
         "effort": "medium",
@@ -84,6 +90,7 @@ DEFAULT_SLOTS = [
         "name": "Stelle QA",
         "role": "Auditoría, Tests & Seguridad",
         "specialty": "audit",
+        "provider": "codex",
         "accent": "#b58bff",
         "model": "",
         "effort": "high",
@@ -96,22 +103,37 @@ DEFAULT_SLOTS = [
         "name": "Bangboo Ops",
         "role": "Docs, Git & Automatización",
         "specialty": "ops",
+        "provider": "codex",
         "accent": "#4de3a6",
         "model": "",
         "effort": "low",
         "sandbox": "workspace-write",
         "reserved": False,
     },
+    {
+        "id": 6,
+        "code": "UNIT-06",
+        "name": "Fairy Local",
+        "role": "Agente Local & Co-piloto $0 (RTX 3050)",
+        "specialty": "local",
+        "provider": "ollama",
+        "accent": "#98f5c7",
+        "model": "",
+        "effort": "medium",
+        "sandbox": "workspace-write",
+        "reserved": False,
+    },
 ]
 
-SPECIALTY_DEFAULTS = {1: "architecture", 2: "visual", 3: "coding", 4: "audit", 5: "ops"}
+SPECIALTY_DEFAULTS = {1: "architecture", 2: "visual", 3: "coding", 4: "audit", 5: "ops", 6: "local"}
 
 
 def ensure_dirs() -> None:
-    for d in (CONFIG_ROOT, PROFILES_DIR, RUNS_DIR, UPLOADS_DIR, WORKTREES_DIR):
+    for d in (CONFIG_ROOT, PROFILES_DIR, RUNS_DIR, UPLOADS_DIR, git_ops.WORKTREES_DIR):
         d.mkdir(parents=True, exist_ok=True)
     for slot in DEFAULT_SLOTS:
-        (PROFILES_DIR / f"slot-{slot['id']}").mkdir(parents=True, exist_ok=True)
+        if slot["provider"] == "codex":
+            (PROFILES_DIR / f"slot-{slot['id']}").mkdir(parents=True, exist_ok=True)
     db.init_db()
 
 
@@ -122,19 +144,35 @@ def load_config() -> dict[str, Any]:
             data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
             if isinstance(data, dict) and isinstance(data.get("slots"), list):
                 changed = False
+                existing_ids = {s.get("id") for s in data["slots"]}
                 for s in data["slots"]:
                     if "specialty" not in s:
                         s["specialty"] = SPECIALTY_DEFAULTS.get(s.get("id"), "coding")
                         changed = True
+                    if "provider" not in s:
+                        s["provider"] = "ollama" if s.get("id") == 6 else "codex"
+                        changed = True
                     if "reserved" not in s:
                         s["reserved"] = (s.get("id") == 2)
                         changed = True
+                # Automatically migrate existing v2 configs to include UNIT-06 Fairy Local
+                if 6 not in existing_ids:
+                    data["slots"].append(dict(DEFAULT_SLOTS[5]))
+                    changed = True
+                if "quality_gates" not in data:
+                    data["quality_gates"] = []
+                    changed = True
                 if changed:
                     save_config(data)
                 return data
         except (OSError, ValueError):
             pass
-    cfg = {"theme": "sekai-eter", "default_cwd": str(Path.home()), "slots": DEFAULT_SLOTS}
+    cfg = {
+        "theme": "sekai-eter",
+        "default_cwd": str(APP_DIR),
+        "quality_gates": [],
+        "slots": [dict(s) for s in DEFAULT_SLOTS],
+    }
     save_config(cfg)
     return cfg
 
@@ -165,7 +203,20 @@ def send_desktop_notify(title: str, body: str, urgency: str = "normal") -> None:
         pass
 
 
-def read_slot_models(slot_id: int) -> list[dict[str, Any]]:
+def read_slot_models(slot_cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    if slot_cfg.get("provider") == "ollama":
+        models = ollama_ops.list_ollama_models()
+        return models or [
+            {
+                "slug": "qwen3.5:4b-q8_0",
+                "display_name": "qwen3.5:4b-q8_0 (Ollama)",
+                "description": "Modelo local en RTX 3050",
+                "context_window": 32768,
+                "default_effort": "medium",
+                "efforts": ["low", "medium", "high"],
+            }
+        ]
+    slot_id = int(slot_cfg["id"])
     merged: dict[str, dict[str, Any]] = {}
     order: list[str] = []
     slot_cache = profile_dir(slot_id) / "models_cache.json"
@@ -201,12 +252,12 @@ def read_slot_models(slot_id: int) -> list[dict[str, Any]]:
         return [merged[s] for s in order]
     return [
         {
-            "slug": "gpt-6.3-astra",
-            "display_name": "GPT-6.3-Astra",
-            "description": "Our most capable and intuitive model.",
-            "context_window": 272000,
-            "default_effort": "low",
-            "efforts": ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"],
+            "slug": "gpt-6.1-sol",
+            "display_name": "GPT-6.1-Sol",
+            "description": "Balanced coding model",
+            "context_window": 500000,
+            "default_effort": "medium",
+            "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"],
         }
     ]
 
@@ -218,6 +269,24 @@ def supervisor_recommend(
     prompt_hint: str = "",
     has_images: bool = False,
 ) -> dict[str, Any]:
+    """
+    Phase 1 upgraded Supervisor routing policy:
+    - Local Ollama slots always use local models ($0).
+    - Reserved slots (e.g. UNIT-02 in descanso laboral) stay on lightweight models.
+    - Architecture & Audit slots NEVER downgrade to 'visual' on incidental keywords;
+      only actual image attachments (-i) or explicit visual-only tasks pick Terra.
+    """
+    if slot_cfg.get("provider") == "ollama":
+        m = available_models[0]
+        return {
+            "model": m["slug"],
+            "display_name": m["display_name"],
+            "effort": "medium",
+            "context_window": m["context_window"],
+            "reason": "Ejecución local en RTX 3050 vía Ollama · Cuota infinita ($0).",
+            "kind": "local",
+        }
+
     slugs = [m["slug"] for m in available_models]
     by_slug = {m["slug"]: m for m in available_models}
     low_prompt = (prompt_hint or "").lower()
@@ -225,23 +294,27 @@ def supervisor_recommend(
 
     is_deep = any(
         k in low_prompt
-        for k in ("arquitectura", "audita", "auditor", "refactor", "seguridad", "plan", "debug", "migración", "diseña")
-    )
-    is_visual = has_images or any(
-        k in low_prompt
-        for k in ("ui", "ux", "css", "qml", "diseño", "interfaz", "visual", "tema", "layout", "captura")
+        for k in ("arquitectura", "audita", "auditor", "refactor", "seguridad", "plan", "debug", "migración", "propuesta")
     )
     is_quick = any(
         k in low_prompt
-        for k in ("prueba rápida", "resumen", "docs", "readme", "rápido", "breve", "commit", "typo")
+        for k in ("prueba rápida", "resumen", "readme", "rápido", "breve", "commit", "typo", "sin_memoria")
     )
 
-    if is_visual and specialty not in ("audit",):
+    # Respect strict role precedence for Architect and QA slots
+    if specialty in ("architecture", "audit"):
+        if has_images:
+            effective_kind = "visual"
+        elif is_quick and not is_deep:
+            effective_kind = "ops"
+        else:
+            effective_kind = specialty
+    elif has_images or specialty == "visual":
         effective_kind = "visual"
-    elif is_quick:
+    elif is_quick and not is_deep:
         effective_kind = "ops"
     elif is_deep:
-        effective_kind = "architecture" if specialty != "audit" else "audit"
+        effective_kind = "architecture"
     else:
         effective_kind = specialty
 
@@ -254,24 +327,24 @@ def supervisor_recommend(
     }
     effort_map = {"architecture": "high", "audit": "high", "visual": "medium", "coding": "medium", "ops": "low"}
     reason_map = {
-        "architecture": "Razonamiento profundo de arquitectura/planificación (Astra + esfuerzo Alto).",
-        "audit": "Análisis crítico de bugs, seguridad y QA (Astra + esfuerzo Alto).",
-        "visual": "Comprensión visual/UI y contexto de 500k (Terra + esfuerzo Medio).",
-        "coding": "Velocidad y precisión en código con 500k de contexto (Sol + esfuerzo Medio).",
-        "ops": "Eficiencia de cuota para tareas rápidas, docs y Git (Luna + esfuerzo Bajo).",
+        "architecture": "Especialidad Arquitecto preservada (familia Astra + esfuerzo Alto).",
+        "audit": "Especialidad Auditor QA preservada (familia Astra + esfuerzo Alto).",
+        "visual": "Comprensión visual/UI y contexto de 500k (familia Terra + esfuerzo Medio).",
+        "coding": "Velocidad y precisión en código con 500k de contexto (familia Sol + esfuerzo Medio).",
+        "ops": "Eficiencia de cuota para tareas rápidas, docs y Git (familia Luna + esfuerzo Bajo).",
     }
 
     if slot_cfg.get("reserved"):
         preferred = ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.1-sol"]
         chosen_slug = next((s for s in preferred if s in by_slug), slugs[0])
         chosen_effort = "low"
-        reason = "Unidad marcada en reserva (baja cuota): modelo ligero + esfuerzo Bajo."
+        reason = "Unidad en descanso laboral / baja cuota: modelo ligero + esfuerzo Bajo."
     else:
         ladder = ladders.get(effective_kind, ladders["coding"])
         chosen_slug = next((s for s in ladder if s in by_slug), slugs[0])
         chosen_effort = effort_map.get(effective_kind, "medium")
         if is_deep and effective_kind in ("architecture", "audit") and "xhigh" in by_slug[chosen_slug]["efforts"]:
-            if any(k in low_prompt for k in ("profundo", "crítico", "completo", "integral")):
+            if any(k in low_prompt for k in ("crítico", "integral", "exhaustivo")):
                 chosen_effort = "xhigh"
         reason = reason_map.get(effective_kind, reason_map["coding"])
 
@@ -289,7 +362,74 @@ def supervisor_recommend(
     }
 
 
-def check_slot_auth(slot_id: int) -> dict[str, Any]:
+def is_quota_error(text: str) -> bool:
+    low = (text or "").lower()
+    return any(
+        tok in low
+        for tok in (
+            "rate_limit",
+            "rate limit",
+            "insufficient_quota",
+            "quota exceeded",
+            "usage limit",
+            "too many requests",
+            "status\":429",
+            "http 429",
+        )
+    )
+
+
+def parse_qa_verdict(text: str) -> str:
+    """Parse structured QA verdict: APPROVED, CHANGES_REQUESTED, or UNKNOWN."""
+    up = (text or "").upper()
+    if re.search(r"\b(CAMBIOS REQUERIDOS|CHANGES REQUESTED|RECHAZADO|NO APROBADO|FAIL)\b", up):
+        return "CHANGES_REQUESTED"
+    if re.search(r"\b(APROBADO|APPROVED|PASS)\b", up):
+        return "APPROVED"
+    return "UNKNOWN"
+
+
+def run_quality_gates(cwd: Path, commands: list[str]) -> list[dict[str, Any]]:
+    results: list[dict[str, Any]] = []
+    for raw_cmd in commands:
+        cmd = (raw_cmd or "").strip()
+        if not cmd:
+            continue
+        t0 = time.time()
+        try:
+            res = subprocess.run(
+                ["bash", "-lc", cmd],
+                cwd=str(cwd),
+                capture_output=True,
+                text=True,
+                timeout=90,
+            )
+            results.append(
+                {
+                    "command": cmd,
+                    "ok": res.returncode == 0,
+                    "exit_code": res.returncode,
+                    "duration_s": round(time.time() - t0, 2),
+                    "output": ((res.stdout or "") + "\n" + (res.stderr or "")).strip()[-1500:],
+                }
+            )
+        except Exception as exc:
+            results.append(
+                {
+                    "command": cmd,
+                    "ok": False,
+                    "exit_code": -1,
+                    "duration_s": round(time.time() - t0, 2),
+                    "output": str(exc),
+                }
+            )
+    return results
+
+
+def check_slot_auth(slot_cfg: dict[str, Any]) -> dict[str, Any]:
+    if slot_cfg.get("provider") == "ollama":
+        return ollama_ops.ollama_status()
+    slot_id = int(slot_cfg["id"])
     pdir = profile_dir(slot_id)
     env = os.environ.copy()
     env["CODEX_HOME"] = str(pdir)
@@ -303,58 +443,6 @@ def check_slot_auth(slot_id: int) -> dict[str, Any]:
         return {"logged_in": logged_in, "detail": out or ("Conectada" if logged_in else "Sin sesión")}
     except (OSError, subprocess.SubprocessError) as exc:
         return {"logged_in": False, "detail": str(exc)}
-
-
-def git_repo_root(cwd: str) -> Path | None:
-    try:
-        res = subprocess.run(["git", "-C", cwd, "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=3)
-        if res.returncode == 0 and res.stdout.strip():
-            return Path(res.stdout.strip())
-    except (OSError, subprocess.SubprocessError):
-        pass
-    return None
-
-
-def create_worktree(repo: Path, slot_id: int, run_id: str) -> tuple[Path, str]:
-    branch = f"swarm/slot-{slot_id}-{run_id[:6]}"
-    wt_path = WORKTREES_DIR / f"slot-{slot_id}-{run_id[:6]}"
-    if wt_path.exists():
-        shutil.rmtree(wt_path, ignore_errors=True)
-    res = subprocess.run(
-        ["git", "-C", str(repo), "worktree", "add", "-b", branch, str(wt_path), "HEAD"],
-        capture_output=True,
-        text=True,
-        timeout=15,
-    )
-    if res.returncode != 0:
-        raise RuntimeError(f"git worktree add falló: {res.stderr.strip()}")
-    return wt_path, branch
-
-
-def get_worktree_diff(wt_path: Path) -> dict[str, Any]:
-    if not wt_path.exists():
-        return {"status": "", "diff": "", "files": 0}
-    try:
-        st = subprocess.run(["git", "-C", str(wt_path), "status", "--short"], capture_output=True, text=True, timeout=5).stdout
-        df = subprocess.run(["git", "-C", str(wt_path), "diff", "HEAD"], capture_output=True, text=True, timeout=8).stdout
-        lines = [ln for ln in st.splitlines() if ln.strip()]
-        return {"status": st, "diff": df, "files": len(lines)}
-    except (OSError, subprocess.SubprocessError) as exc:
-        return {"status": "", "diff": f"Error leyendo diff: {exc}", "files": 0}
-
-
-def cleanup_worktree(repo: Path, wt_path: Path, branch: str | None) -> None:
-    try:
-        subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(wt_path)], capture_output=True, text=True, timeout=10)
-    except (OSError, subprocess.SubprocessError):
-        pass
-    if wt_path.exists():
-        shutil.rmtree(wt_path, ignore_errors=True)
-    if branch:
-        try:
-            subprocess.run(["git", "-C", str(repo), "branch", "-D", branch], capture_output=True, text=True, timeout=6)
-        except (OSError, subprocess.SubprocessError):
-            pass
 
 
 @dataclass
@@ -373,7 +461,11 @@ class SlotRuntime:
     usage: dict[str, int] = field(default_factory=lambda: {"input_tokens": 0, "output_tokens": 0})
     worktree_path: str | None = None
     worktree_branch: str | None = None
+    base_sha: str | None = None
     repo_root: str | None = None
+    quality_gates: list[dict[str, Any]] = field(default_factory=list)
+    cooldown_until: float = 0.0
+    failover_to: int | None = None
     started_at: float | None = None
     finished_at: float | None = None
     exit_code: int | None = None
@@ -382,6 +474,9 @@ class SlotRuntime:
     process: asyncio.subprocess.Process | None = None
     done_event: asyncio.Event | None = None
     auth: dict[str, Any] = field(default_factory=lambda: {"logged_in": False, "detail": "Verificando..."})
+
+    def in_cooldown(self) -> bool:
+        return self.cooldown_until > time.time()
 
     def to_public(self) -> dict[str, Any]:
         return {
@@ -399,7 +494,11 @@ class SlotRuntime:
             "usage": self.usage,
             "worktree_path": self.worktree_path,
             "worktree_branch": self.worktree_branch,
+            "base_sha": self.base_sha,
             "repo_root": self.repo_root,
+            "quality_gates": self.quality_gates,
+            "cooldown_remaining_s": max(0, int(self.cooldown_until - time.time())),
+            "failover_to": self.failover_to,
             "started_at": self.started_at,
             "finished_at": self.finished_at,
             "exit_code": self.exit_code,
@@ -416,7 +515,6 @@ class SwarmHub:
             s["id"]: SlotRuntime(slot_id=s["id"]) for s in self.config["slots"]
         }
         self._restore_from_db()
-        self.pipelines: list[dict[str, Any]] = []
         self.clients: set[WebSocket] = set()
 
     def _restore_from_db(self) -> None:
@@ -433,6 +531,11 @@ class SwarmHub:
             rt.cwd = row.get("cwd") or ""
             rt.last_message = row.get("last_message") or ""
             rt.exit_code = row.get("exit_code")
+            rt.base_sha = row.get("base_sha")
+            try:
+                rt.quality_gates = json.loads(row.get("quality_gates_json") or "[]")
+            except ValueError:
+                rt.quality_gates = []
             rt.usage = {
                 "input_tokens": int(row.get("input_tokens") or 0),
                 "output_tokens": int(row.get("output_tokens") or 0),
@@ -441,7 +544,7 @@ class SwarmHub:
             if wt and Path(wt).exists():
                 rt.worktree_path = wt
                 rt.worktree_branch = row.get("worktree_branch")
-                repo = git_repo_root(wt)
+                repo = git_ops.git_repo_root(wt)
                 rt.repo_root = str(repo) if repo else None
             rt.status = row.get("status") if row.get("status") in ("done", "error", "stopped") else "idle"
 
@@ -464,19 +567,38 @@ class SwarmHub:
                 return s
         raise HTTPException(status_code=404, detail=f"Slot {slot_id} no existe")
 
+    def find_failover_slot(self, failed_slot_id: int) -> int | None:
+        """Pick an available non-reserved, non-cooldown, logged-in fallback slot (cloud first, then UNIT-06 local)."""
+        candidates = []
+        for s in self.config["slots"]:
+            sid = int(s["id"])
+            if sid == failed_slot_id:
+                continue
+            if s.get("reserved"):
+                continue
+            rt = self.runtimes[sid]
+            if rt.status == "running" or rt.in_cooldown():
+                continue
+            if not rt.auth.get("logged_in"):
+                continue
+            prio = 1 if s.get("provider") == "ollama" else 0
+            candidates.append((prio, sid))
+        candidates.sort()
+        return candidates[0][1] if candidates else None
+
     async def refresh_auth(self, slot_id: int | None = None) -> None:
         ids = [slot_id] if slot_id else list(self.runtimes.keys())
         loop = asyncio.get_running_loop()
         for sid in ids:
-            rt = self.runtimes[sid]
-            rt.auth = await loop.run_in_executor(None, check_slot_auth, sid)
+            scfg = self.get_slot_cfg(sid)
+            self.runtimes[sid].auth = await loop.run_in_executor(None, check_slot_auth, scfg)
         await self.broadcast({"type": "state", "state": self.snapshot()})
 
     def snapshot(self) -> dict[str, Any]:
         totals = db.get_slot_totals()
         slots_out = []
         for s in self.config["slots"]:
-            avail = read_slot_models(s["id"])
+            avail = read_slot_models(s)
             rec = supervisor_recommend(s, avail)
             slots_out.append(
                 {
@@ -492,7 +614,8 @@ class SwarmHub:
             "slots": slots_out,
             "recent_runs": db.get_recent_runs(25),
             "kanban": db.list_kanban(),
-            "pipelines": self.pipelines[-10:],
+            "pipelines": db.list_pipelines(15),
+            "game_mode": ollama_ops.is_game_mode_active(),
             "codex_bin": CODEX_BIN,
             "eter_theme": read_eter_theme(),
         }
@@ -510,16 +633,26 @@ class SwarmHub:
         effort: str | None = None,
         sandbox: str | None = None,
         auto_route: bool = True,
+        allow_failover: bool = True,
         mission_id: str | None = None,
         kanban_id: str | None = None,
     ) -> dict[str, Any]:
         scfg = self.get_slot_cfg(slot_id)
         rt = self.runtimes[slot_id]
+
+        # VRAM guard for UNIT-06 Fairy Local when gaming mode is active
+        if scfg.get("provider") == "ollama" and ollama_ops.is_game_mode_active():
+            ollama_ops.unload_loaded_models()
+            raise HTTPException(
+                status_code=409,
+                detail="Modo Juego activo: Fairy Local (RTX 3050) liberó la VRAM para tu juego.",
+            )
+
         if rt.status == "running" and rt.process is not None:
             raise HTTPException(status_code=409, detail=f"Slot {slot_id} ya está ejecutando una tarea")
 
         img_list = [str(Path(p).expanduser().resolve()) for p in (images or []) if p and Path(p).expanduser().exists()]
-        avail = read_slot_models(slot_id)
+        avail = read_slot_models(scfg)
         rec = supervisor_recommend(scfg, avail, prompt_hint=prompt, has_images=bool(img_list))
 
         explicit_model = (model if model is not None else scfg.get("model", "")).strip()
@@ -543,7 +676,8 @@ class SwarmHub:
             eff_cwd = Path(rt.worktree_path)
             wt_path: Path | None = eff_cwd
             wt_branch = rt.worktree_branch
-            repo = Path(rt.repo_root) if rt.repo_root else git_repo_root(str(eff_cwd))
+            base_sha = rt.base_sha
+            repo = Path(rt.repo_root) if rt.repo_root else git_ops.git_repo_root(str(eff_cwd))
         else:
             work_dir = Path(cwd).expanduser().resolve()
             if not work_dir.exists() or not work_dir.is_dir():
@@ -551,12 +685,13 @@ class SwarmHub:
             eff_cwd = work_dir
             wt_path = None
             wt_branch = None
-            repo = git_repo_root(str(work_dir))
+            base_sha = None
+            repo = git_ops.git_repo_root(str(work_dir))
             if use_worktree and repo is not None:
-                wt_path, wt_branch = create_worktree(repo, slot_id, run_id)
+                wt_path, wt_branch, base_sha = git_ops.create_worktree(repo, slot_id, run_id)
                 eff_cwd = wt_path
 
-        resume_tid = rt.thread_id if resume else None
+        resume_tid = rt.thread_id if (resume and scfg.get("provider") != "ollama") else None
 
         rt.status = "running"
         rt.run_id = run_id
@@ -570,7 +705,10 @@ class SwarmHub:
         rt.usage = {"input_tokens": 0, "output_tokens": 0}
         rt.worktree_path = str(wt_path) if wt_path else None
         rt.worktree_branch = wt_branch
+        rt.base_sha = base_sha
         rt.repo_root = str(repo) if repo else None
+        rt.quality_gates = []
+        rt.failover_to = None
         rt.started_at = time.time()
         rt.finished_at = None
         rt.exit_code = None
@@ -582,6 +720,7 @@ class SwarmHub:
                 "kind": "system",
                 "text": (
                     f"{'Continuando hilo' if resume_tid else 'Iniciando'} {scfg['code']} · {chosen_model} ({chosen_effort})"
+                    + (" [Ollama RTX 3050 · $0]" if scfg.get("provider") == "ollama" else "")
                     + (f" · {len(img_list)} img" if img_list else "")
                     + (f" [worktree {wt_branch}]" if wt_branch else "")
                 ),
@@ -593,7 +732,9 @@ class SwarmHub:
 
         await self.broadcast({"type": "slot_update", "slot": rt.to_public()})
         asyncio.create_task(
-            self._run_codex(rt, scfg, prompt, eff_cwd, chosen_model, chosen_effort, chosen_sandbox, img_list, resume_tid)
+            self._run_codex(
+                rt, scfg, prompt, eff_cwd, chosen_model, chosen_effort, chosen_sandbox, img_list, resume_tid, allow_failover
+            )
         )
         return {
             "run_id": run_id,
@@ -617,8 +758,11 @@ class SwarmHub:
         sandbox: str,
         images: list[str],
         resume_tid: str | None,
+        allow_failover: bool,
     ) -> None:
         last_msg_file = RUNS_DIR / f"slot-{rt.slot_id}-{rt.run_id}-last.md"
+        is_ollama = scfg.get("provider") == "ollama"
+
         if resume_tid:
             cmd = [CODEX_BIN, "exec", "resume", "--json", "--skip-git-repo-check", "-o", str(last_msg_file)]
             if model:
@@ -641,18 +785,22 @@ class SwarmHub:
                 "-o",
                 str(last_msg_file),
             ]
+            if is_ollama:
+                cmd.extend(["--oss", "--local-provider", "ollama"])
             if model:
                 cmd.extend(["-m", model])
-            if effort in VALID_EFFORTS:
+            if not is_ollama and effort in VALID_EFFORTS:
                 cmd.extend(["-c", f'model_reasoning_effort="{effort}"'])
             for img in images:
                 cmd.extend(["-i", img])
             cmd.append("-")
 
         env = os.environ.copy()
-        env["CODEX_HOME"] = str(profile_dir(rt.slot_id))
+        if not is_ollama:
+            env["CODEX_HOME"] = str(profile_dir(rt.slot_id))
         env["NO_COLOR"] = "1"
 
+        stderr_chunks: list[str] = []
         try:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
@@ -678,6 +826,8 @@ class SwarmHub:
                     if not raw:
                         continue
                     ev, meta = parse_codex_jsonl(raw)
+                    if ev.get("kind") == "stderr":
+                        stderr_chunks.append(ev.get("text", ""))
                     if meta.get("model"):
                         rt.active_model = meta["model"]
                     if meta.get("thread_id"):
@@ -698,6 +848,7 @@ class SwarmHub:
                     raw = line.decode("utf-8", errors="replace").strip()
                     if not raw:
                         continue
+                    stderr_chunks.append(raw)
                     ev = {"ts": time.time(), "kind": "stderr", "text": raw}
                     rt.events.append(ev)
                     await self.broadcast({"type": "slot_event", "slot_id": rt.slot_id, "event": ev})
@@ -711,6 +862,38 @@ class SwarmHub:
                     rt.last_message = txt
             if rt.status != "stopped":
                 rt.status = "done" if rc == 0 else "error"
+
+            # Auto-failover on quota / 429 errors
+            if rt.status == "error" and allow_failover and is_quota_error("\n".join(stderr_chunks)):
+                rt.cooldown_until = time.time() + 900  # 15 min cooldown
+                fb_slot = self.find_failover_slot(rt.slot_id)
+                if fb_slot:
+                    rt.failover_to = fb_slot
+                    rt.events.append(
+                        {
+                            "ts": time.time(),
+                            "kind": "system",
+                            "text": f"Cuota/429 detectada → cooldown 15m y failover automático a Slot {fb_slot}.",
+                        }
+                    )
+                    send_desktop_notify(
+                        f"Failover automático · {scfg['code']} → Slot {fb_slot}",
+                        "Cuota/429 detectada; reasignando tarea sin interrupción.",
+                    )
+                    asyncio.create_task(
+                        self.dispatch_slot(
+                            slot_id=fb_slot,
+                            prompt=prompt,
+                            cwd=rt.cwd,
+                            use_worktree=bool(rt.worktree_path),
+                            images=images,
+                            sandbox=sandbox,
+                            auto_route=True,
+                            allow_failover=False,
+                            mission_id=rt.mission_id,
+                            kanban_id=rt.kanban_id,
+                        )
+                    )
         except Exception as exc:
             rt.status = "error"
             rt.events.append({"ts": time.time(), "kind": "stderr", "text": f"Excepción: {exc}"})
@@ -733,13 +916,15 @@ class SwarmHub:
                     "cwd": rt.cwd,
                     "worktree_path": rt.worktree_path,
                     "worktree_branch": rt.worktree_branch,
+                    "base_sha": rt.base_sha,
+                    "quality_gates_json": json.dumps(rt.quality_gates, ensure_ascii=False),
                     "prompt": rt.prompt[:2000],
                     "last_message": rt.last_message[:12000],
                     "started_at": rt.started_at,
                     "finished_at": rt.finished_at,
                 }
             )
-            if rt.kanban_id:
+            if rt.kanban_id and not rt.failover_to:
                 next_col = "review" if rt.status == "done" else "backlog"
                 db.update_kanban_fields(rt.kanban_id, column_name=next_col)
             if rt.status == "done":
@@ -747,7 +932,7 @@ class SwarmHub:
                     f"{scfg['code']} · {scfg['name']} terminó",
                     f"{rt.active_model} ({rt.active_effort}) — {(rt.last_message or 'Listo')[:120]}",
                 )
-            elif rt.status == "error":
+            elif rt.status == "error" and not rt.failover_to:
                 send_desktop_notify(f"{scfg['code']} falló", f"Exit {rt.exit_code}", urgency="critical")
             if rt.done_event:
                 rt.done_event.set()
@@ -780,27 +965,65 @@ class SwarmHub:
         builder_slot: int,
         qa_slot: int,
         images: list[str],
+        quality_gates: list[str] | None = None,
     ) -> dict[str, Any]:
         pid = uuid.uuid4().hex[:8]
-        pipe = {
+        gates_cmds = quality_gates if quality_gates is not None else list(self.config.get("quality_gates") or [])
+        pipe: dict[str, Any] = {
             "id": pid,
             "title": title,
+            "goal": goal,
+            "cwd": cwd,
             "status": "running",
-            "stage": "plan",
+            "stage": f"1/3 Planificando (Slot {planner_slot})",
+            "qa_verdict": "",
+            "repair_rounds": 0,
             "planner_slot": planner_slot,
             "builder_slot": builder_slot,
             "qa_slot": qa_slot,
-            "started_at": time.time(),
+            "quality_gates": [],
             "summary": "",
+            "started_at": time.time(),
+            "finished_at": None,
         }
-        self.pipelines.append(pipe)
+        db.save_pipeline(pipe)
         await self.broadcast({"type": "state", "state": self.snapshot()})
 
+        async def _persist() -> None:
+            db.save_pipeline(pipe)
+            await self.broadcast({"type": "state", "state": self.snapshot()})
+
+        async def _run_qa(wt: str, base_sha: str | None, gates_res: list[dict[str, Any]]) -> str:
+            diff_info = git_ops.get_full_diff(Path(wt), base_sha) if wt else {"diff": ""}
+            diff_snippet = (diff_info.get("diff") or "(sin diff)")[:10000]
+            gates_txt = (
+                "\n".join(f"- [{('PASS' if g['ok'] else 'FAIL')}] {g['command']} (exit {g['exit_code']})" for g in gates_res)
+                if gates_res
+                else "(sin quality gates configurados)"
+            )
+            await self.dispatch_slot(
+                slot_id=qa_slot,
+                prompt=(
+                    f"[PIPELINE · AUDITORÍA QA]\nObjetivo: {goal}\n\n"
+                    f"Resultados Quality Gates:\n{gates_txt}\n\n"
+                    f"Diff completo (incluyendo archivos nuevos y commits):\n```diff\n{diff_snippet}\n```\n\n"
+                    "Audita bugs, seguridad y regresiones. Termina tu respuesta con una línea exacta:\n"
+                    "VEREDICTO: APROBADO  o  VEREDICTO: CAMBIOS REQUERIDOS"
+                ),
+                cwd=wt or cwd,
+                use_worktree=False,
+                sandbox="read-only",
+                mission_id=pid,
+            )
+            await self.runtimes[qa_slot].done_event.wait()
+            if self.runtimes[qa_slot].status != "done":
+                return "UNKNOWN"
+            return parse_qa_verdict(self.runtimes[qa_slot].last_message)
+
         async def _exec() -> None:
+            loop = asyncio.get_running_loop()
             try:
                 # Stage 1: Architect plans (read-only)
-                pipe["stage"] = f"1/3 Planificando (Slot {planner_slot})"
-                await self.broadcast({"type": "state", "state": self.snapshot()})
                 await self.dispatch_slot(
                     slot_id=planner_slot,
                     prompt=(
@@ -821,7 +1044,7 @@ class SwarmHub:
 
                 # Stage 2: Builder implements in isolated worktree
                 pipe["stage"] = f"2/3 Implementando en worktree (Slot {builder_slot})"
-                await self.broadcast({"type": "state", "state": self.snapshot()})
+                await _persist()
                 await self.dispatch_slot(
                     slot_id=builder_slot,
                     prompt=(
@@ -838,35 +1061,74 @@ class SwarmHub:
                 if self.runtimes[builder_slot].status != "done":
                     raise RuntimeError("Etapa 2 (Implementación) falló")
 
-                # Stage 3: QA audits the real diff
-                pipe["stage"] = f"3/3 Auditoría QA sobre diff (Slot {qa_slot})"
-                await self.broadcast({"type": "state", "state": self.snapshot()})
-                wt = self.runtimes[builder_slot].worktree_path
-                diff_info = get_worktree_diff(Path(wt)) if wt else {"diff": "", "status": ""}
-                diff_snippet = (diff_info.get("diff") or "(sin diff)")[:10000]
-                await self.dispatch_slot(
-                    slot_id=qa_slot,
-                    prompt=(
-                        f"[PIPELINE · ETAPA 3 AUDITORÍA QA]\nObjetivo: {goal}\n\n"
-                        f"Diff generado por Slot {builder_slot}:\n```diff\n{diff_snippet}\n```\n\n"
-                        "Audita bugs, seguridad, regresiones y da un veredicto claro: APROBADO o CAMBIOS REQUERIDOS."
-                    ),
-                    cwd=wt or cwd,
-                    use_worktree=False,
-                    sandbox="read-only",
-                    mission_id=pid,
-                )
-                await self.runtimes[qa_slot].done_event.wait()
-                pipe["status"] = "done"
-                pipe["stage"] = "Completado"
-                pipe["summary"] = (self.runtimes[qa_slot].last_message or "")[:240]
-                send_desktop_notify(f"Pipeline completado · {title}", pipe["summary"] or "Listo para revisar en Comparador & Diffs")
+                wt = self.runtimes[builder_slot].worktree_path or cwd
+                bsha = self.runtimes[builder_slot].base_sha
+
+                # Quality Gates check
+                if gates_cmds:
+                    pipe["stage"] = "2.5/3 Ejecutando Quality Gates"
+                    await _persist()
+                    gates_res = await loop.run_in_executor(None, run_quality_gates, Path(wt), gates_cmds)
+                    self.runtimes[builder_slot].quality_gates = gates_res
+                    pipe["quality_gates"] = gates_res
+                else:
+                    gates_res = []
+
+                # Stage 3: QA Audit with real verdict check
+                pipe["stage"] = f"3/3 Auditoría QA (Slot {qa_slot})"
+                await _persist()
+                verdict = await _run_qa(wt, bsha, gates_res)
+                gates_failed = any(not g["ok"] for g in gates_res)
+
+                # Automatic 1-round repair loop if QA requests changes or Quality Gates failed
+                if verdict == "CHANGES_REQUESTED" or gates_failed:
+                    pipe["repair_rounds"] = 1
+                    pipe["stage"] = f"Auto-reparación (Slot {builder_slot}) tras QA/Gates"
+                    await _persist()
+                    qa_notes = self.runtimes[qa_slot].last_message[:4000]
+                    await self.dispatch_slot(
+                        slot_id=builder_slot,
+                        prompt=(
+                            "[PIPELINE · AUTO-REPARACIÓN TRAS QA]\n"
+                            f"El Auditor QA / Quality Gates detectaron problemas:\n{qa_notes}\n\n"
+                            "Corrige todos los hallazgos en este mismo worktree."
+                        ),
+                        cwd=wt,
+                        reuse_existing_worktree=True,
+                        resume=bool(self.runtimes[builder_slot].thread_id),
+                        mission_id=pid,
+                    )
+                    await self.runtimes[builder_slot].done_event.wait()
+                    if gates_cmds:
+                        gates_res = await loop.run_in_executor(None, run_quality_gates, Path(wt), gates_cmds)
+                        self.runtimes[builder_slot].quality_gates = gates_res
+                        pipe["quality_gates"] = gates_res
+                    pipe["stage"] = f"Re-auditoría QA (Slot {qa_slot})"
+                    await _persist()
+                    verdict = await _run_qa(wt, bsha, gates_res)
+                    gates_failed = any(not g["ok"] for g in gates_res)
+
+                pipe["qa_verdict"] = verdict
+                pipe["summary"] = (self.runtimes[qa_slot].last_message or "")[:260]
+                if verdict == "APPROVED" and not gates_failed:
+                    pipe["status"] = "done"
+                    pipe["stage"] = "Aprobado por QA"
+                    send_desktop_notify(f"Pipeline APROBADO · {title}", pipe["summary"])
+                else:
+                    pipe["status"] = "error" if gates_failed else "stopped"
+                    pipe["stage"] = f"Requiere revisión humana (QA: {verdict})"
+                    send_desktop_notify(
+                        f"Pipeline requiere revisión · {title}",
+                        f"Veredicto QA: {verdict}",
+                        urgency="critical",
+                    )
             except Exception as exc:
                 pipe["status"] = "error"
                 pipe["stage"] = f"Error: {exc}"
                 send_desktop_notify(f"Pipeline con error · {title}", str(exc), urgency="critical")
             finally:
-                await self.broadcast({"type": "state", "state": self.snapshot()})
+                pipe["finished_at"] = time.time()
+                await _persist()
 
         asyncio.create_task(_exec())
         return pipe
@@ -926,7 +1188,7 @@ def read_eter_theme() -> dict[str, str]:
 
 
 hub = SwarmHub()
-app = FastAPI(title=".eter Swarm Mission Control v2")
+app = FastAPI(title=".eter Swarm Mission Control — Phase 1 MVP Pro")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
@@ -969,6 +1231,10 @@ class DiffFeedbackReq(BaseModel):
     feedback: str = Field(..., min_length=1)
 
 
+class ApplyPatchReq(BaseModel):
+    commit_message: str | None = None
+
+
 class UploadImageReq(BaseModel):
     filename: str = "captura.png"
     data_url: str
@@ -997,11 +1263,13 @@ class PipelineReq(BaseModel):
     builder_slot: int = 3
     qa_slot: int = 4
     images: list[str] = Field(default_factory=list)
+    quality_gates: list[str] | None = None
 
 
 class SettingsReq(BaseModel):
     theme: str | None = None
     default_cwd: str | None = None
+    quality_gates: list[str] | None = None
 
 
 @app.on_event("startup")
@@ -1025,12 +1293,21 @@ async def api_refresh_auth(slot_id: int | None = None) -> dict[str, Any]:
     return {"ok": True, "slots": {k: v.auth for k, v in hub.runtimes.items()}}
 
 
+@app.post("/api/ollama/unload")
+async def api_ollama_unload() -> dict[str, Any]:
+    loop = asyncio.get_running_loop()
+    unloaded = await loop.run_in_executor(None, ollama_ops.unload_loaded_models)
+    return {"ok": True, "unloaded": unloaded, "message": f"VRAM liberada ({len(unloaded)} modelo(s))"}
+
+
 @app.post("/api/settings")
 async def api_settings(req: SettingsReq) -> dict[str, Any]:
-    if req.theme:
+    if req.theme is not None:
         hub.config["theme"] = req.theme
-    if req.default_cwd:
+    if req.default_cwd is not None:
         hub.config["default_cwd"] = req.default_cwd
+    if req.quality_gates is not None:
+        hub.config["quality_gates"] = [g.strip() for g in req.quality_gates if g.strip()]
     save_config(hub.config)
     await hub.broadcast({"type": "state", "state": hub.snapshot()})
     return {"ok": True, "config": hub.config}
@@ -1041,11 +1318,7 @@ async def api_upload_image(req: UploadImageReq) -> dict[str, Any]:
     if "," not in req.data_url or not req.data_url.startswith("data:image/"):
         raise HTTPException(status_code=400, detail="Solo se aceptan imágenes en data URL")
     header, b64 = req.data_url.split(",", 1)
-    ext = "png"
-    if "jpeg" in header or "jpg" in header:
-        ext = "jpg"
-    elif "webp" in header:
-        ext = "webp"
+    ext = "jpg" if ("jpeg" in header or "jpg" in header) else ("webp" if "webp" in header else "png")
     raw = base64.b64decode(b64)
     if len(raw) > 12 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="Imagen demasiado grande (máx 12 MB)")
@@ -1070,6 +1343,9 @@ async def api_update_slot(slot_id: int, req: SlotUpdateReq) -> dict[str, Any]:
 @app.post("/api/slots/{slot_id}/login")
 async def api_slot_login(slot_id: int) -> dict[str, Any]:
     scfg = hub.get_slot_cfg(slot_id)
+    if scfg.get("provider") == "ollama":
+        await hub.refresh_auth(slot_id)
+        return {"ok": True, "message": "UNIT-06 usa Ollama local (no requiere login de OpenAI)."}
     pdir = profile_dir(slot_id)
     kitty = shutil.which("kitty")
     if not kitty:
@@ -1078,7 +1354,7 @@ async def api_slot_login(slot_id: int) -> dict[str, Any]:
         f'echo "=== Login .eter Swarm · {scfg["code"]} ({scfg["name"]}) ===";'
         f'echo "CODEX_HOME={pdir}";'
         f'CODEX_HOME="{pdir}" "{CODEX_BIN}" login;'
-        f'echo ""; echo "Listo. Cierra esta ventana y pulsa Verificar 5 cuentas."'
+        f'echo ""; echo "Listo. Cierra esta ventana y pulsa Verificar cuentas."'
     )
     subprocess.Popen([kitty, "--title", f"Swarm Login · {scfg['code']}", "-e", "bash", "-c", cmd])
     return {"ok": True, "message": f"Ventana de login abierta en Kitty para {scfg['code']}"}
@@ -1122,6 +1398,35 @@ async def api_diff_feedback(slot_id: int, req: DiffFeedbackReq) -> dict[str, Any
         resume=bool(rt.thread_id),
         auto_route=True,
     )
+
+
+@app.post("/api/slots/{slot_id}/quality-gates")
+async def api_slot_quality_gates(slot_id: int) -> dict[str, Any]:
+    rt = hub.runtimes.get(slot_id)
+    if not rt:
+        raise HTTPException(status_code=404, detail="Slot no existe")
+    target = Path(rt.worktree_path or rt.cwd or hub.config.get("default_cwd") or str(Path.home()))
+    cmds = list(hub.config.get("quality_gates") or [])
+    if not cmds:
+        return {"ok": True, "results": [], "message": "Sin Quality Gates configurados"}
+    loop = asyncio.get_running_loop()
+    results = await loop.run_in_executor(None, run_quality_gates, target, cmds)
+    rt.quality_gates = results
+    await hub.broadcast({"type": "slot_update", "slot": rt.to_public()})
+    return {"ok": all(r["ok"] for r in results), "results": results}
+
+
+@app.post("/api/slots/{slot_id}/summarize-diff")
+async def api_summarize_diff(slot_id: int) -> dict[str, Any]:
+    rt = hub.runtimes.get(slot_id)
+    if not rt:
+        raise HTTPException(status_code=404, detail="Slot no existe")
+    target = Path(rt.worktree_path) if rt.worktree_path else (Path(rt.cwd) if rt.cwd else None)
+    if not target or not target.exists():
+        return {"summary": "Sin workspace activo.", "commit_message": ""}
+    info = git_ops.get_full_diff(target, rt.base_sha)
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(None, ollama_ops.summarize_diff_and_commit, info.get("diff", ""))
 
 
 @app.post("/api/missions")
@@ -1169,6 +1474,7 @@ async def api_pipeline(req: PipelineReq) -> dict[str, Any]:
         builder_slot=req.builder_slot,
         qa_slot=req.qa_slot,
         images=req.images,
+        quality_gates=req.quality_gates,
     )
 
 
@@ -1247,31 +1553,32 @@ async def api_slot_diff(slot_id: int) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="Slot no existe")
     target = Path(rt.worktree_path) if rt.worktree_path else (Path(rt.cwd) if rt.cwd else None)
     if not target or not target.exists():
-        return {"status": "", "diff": "", "files": 0, "worktree": False}
-    info = get_worktree_diff(target)
+        return {"status": "", "diff": "", "files": 0, "worktree": False, "apply_check": {"can_apply": True, "detail": ""}}
+    info = git_ops.get_full_diff(target, rt.base_sha)
     info["worktree"] = bool(rt.worktree_path)
     info["branch"] = rt.worktree_branch
+    info["quality_gates"] = rt.quality_gates
+    if rt.repo_root and info.get("diff"):
+        info["apply_check"] = git_ops.check_apply_patch(Path(rt.repo_root), info["diff"])
+    else:
+        info["apply_check"] = {"can_apply": True, "detail": "Sin cambios"}
     return info
 
 
 @app.post("/api/slots/{slot_id}/worktree/apply")
-async def api_apply_worktree(slot_id: int) -> dict[str, Any]:
+async def api_apply_worktree(slot_id: int, req: ApplyPatchReq | None = None) -> dict[str, Any]:
     rt = hub.runtimes.get(slot_id)
     if not rt or not rt.worktree_path or not rt.repo_root:
         raise HTTPException(status_code=400, detail="Este slot no tiene un worktree activo")
-    info = get_worktree_diff(Path(rt.worktree_path))
-    if not info["diff"].strip():
-        return {"ok": True, "message": "No hay cambios para aplicar"}
-    res = subprocess.run(
-        ["git", "-C", rt.repo_root, "apply", "--whitespace=nowarn", "-"],
-        input=info["diff"],
-        capture_output=True,
-        text=True,
-        timeout=15,
-    )
-    if res.returncode != 0:
-        raise HTTPException(status_code=409, detail=f"git apply falló: {res.stderr.strip()}")
-    return {"ok": True, "message": f"Parche de Slot {slot_id} aplicado en {rt.repo_root}"}
+    info = git_ops.get_full_diff(Path(rt.worktree_path), rt.base_sha)
+    try:
+        return git_ops.apply_patch(
+            Path(rt.repo_root),
+            info.get("diff", ""),
+            commit_message=req.commit_message if req else None,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @app.post("/api/slots/{slot_id}/worktree/cleanup")
@@ -1279,9 +1586,10 @@ async def api_cleanup_worktree(slot_id: int) -> dict[str, Any]:
     rt = hub.runtimes.get(slot_id)
     if not rt or not rt.worktree_path or not rt.repo_root:
         return {"ok": True, "message": "Sin worktree activo"}
-    cleanup_worktree(Path(rt.repo_root), Path(rt.worktree_path), rt.worktree_branch)
+    git_ops.cleanup_worktree(Path(rt.repo_root), Path(rt.worktree_path), rt.worktree_branch)
     rt.worktree_path = None
     rt.worktree_branch = None
+    rt.base_sha = None
     await hub.broadcast({"type": "slot_update", "slot": rt.to_public()})
     return {"ok": True, "message": f"Worktree de Slot {slot_id} eliminado"}
 

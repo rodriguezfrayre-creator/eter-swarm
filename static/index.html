@@ -20,14 +20,14 @@
         </div>
         <div>
           <h1 class="brand-title">.eter Swarm</h1>
-          <p class="brand-sub">Supervisor · 5 Cuentas Codex</p>
+          <p class="brand-sub">Supervisor · 5 Cloud + 1 Local</p>
         </div>
       </div>
 
       <nav class="nav-list" aria-label="Vistas">
         <button class="nav-btn is-active" data-view="squad" type="button">
           <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
-          Escuadrón (5 Slots)
+          Escuadrón (6 Unidades)
         </button>
         <button class="nav-btn" data-view="focus" type="button">
           <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
@@ -86,6 +86,9 @@
           </div>
         </div>
         <div class="topbar-actions">
+          <button id="unloadVramBtn" class="btn btn-sm btn-ghost" type="button" title="Descarga modelos locales de Ollama para dejar libre la RTX 3050">
+            Liberar VRAM
+          </button>
           <button id="stopAllBtn" class="btn btn-sm btn-danger" type="button">
             <svg class="icon icon-sm" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>
             Detener todo
@@ -102,11 +105,15 @@
                 <span class="field-label">Directorio de trabajo por defecto</span>
                 <input id="defaultCwdInput" class="field-input" type="text" placeholder="/home/eter/...">
               </label>
+              <label class="field" style="flex:1;min-width:260px;">
+                <span class="field-label">Quality Gates (comandos separados por <code>;</code>)</span>
+                <input id="qualityGatesInput" class="field-input" type="text" placeholder="python3 -m py_compile server.py ; .venv/bin/pytest -q">
+              </label>
               <label class="toggle-row" style="padding:7px 12px;cursor:pointer;">
                 <span>Aislar con Git Worktree</span>
                 <input id="quickWorktreeToggle" type="checkbox" checked>
               </label>
-              <button id="saveCwdBtn" class="btn btn-sm" type="button">Guardar ruta</button>
+              <button id="saveCwdBtn" class="btn btn-sm" type="button">Guardar</button>
             </div>
           </div>
           <div id="squadGrid" class="squad-grid"></div>
@@ -236,6 +243,7 @@
                     <option value="1">UNIT-01 · Astra Prime</option>
                     <option value="2">UNIT-02 · Hoshimi UI</option>
                     <option value="5">UNIT-05 · Bangboo Ops</option>
+                    <option value="6">UNIT-06 · Fairy Local ($0)</option>
                   </select>
                 </label>
                 <label class="field">
@@ -271,6 +279,7 @@
                     <option value="3" selected>UNIT-03 · Backend</option>
                     <option value="4">UNIT-04 · QA</option>
                     <option value="5">UNIT-05 · Ops</option>
+                    <option value="6">UNIT-06 · Fairy Local ($0)</option>
                   </select>
                 </label>
                 <label class="field">

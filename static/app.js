@@ -11,7 +11,7 @@
     diffs: {},
   };
 
-  const AVATARS = { 1: "A1", 2: "H2", 3: "S3", 4: "Q4", 5: "B5" };
+  const AVATARS = { 1: "A1", 2: "H2", 3: "S3", 4: "Q4", 5: "B5", 6: "F0" };
 
   const EFFORT_LABELS = {
     low: "Bajo",
@@ -32,6 +32,7 @@
     statWs: document.getElementById("statWs"),
     pageHeading: document.getElementById("pageHeading"),
     defaultCwdInput: document.getElementById("defaultCwdInput"),
+    qualityGatesInput: document.getElementById("qualityGatesInput"),
     quickWorktreeToggle: document.getElementById("quickWorktreeToggle"),
     missionTitle: document.getElementById("missionTitle"),
     missionCwd: document.getElementById("missionCwd"),
@@ -254,6 +255,10 @@
     if (!els.defaultCwdInput.value) els.defaultCwdInput.value = defCwd;
     if (!els.missionCwd.value) els.missionCwd.value = defCwd;
     if (!els.pipeCwd.value) els.pipeCwd.value = defCwd;
+    if (els.qualityGatesInput && !els.qualityGatesInput.dataset.loaded) {
+      els.qualityGatesInput.value = (state.data.config?.quality_gates || []).join(" ; ");
+      els.qualityGatesInput.dataset.loaded = "1";
+    }
 
     els.squadGrid.innerHTML = state.data.slots
       .map((s) => {
@@ -493,14 +498,16 @@
     els.pipelinesStrip.innerHTML = pipes
       .map(
         (p) => `
-          <div class="history-row">
-            <div>
-              <strong>Pipeline: ${escapeHtml(p.title)}</strong>
-              <span class="status-pill status-${escapeHtml(p.status)}" style="margin-left:8px;">${escapeHtml(p.stage)}</span>
-              ${p.summary ? `<div style="font-size:11.5px;color:var(--text-secondary);margin-top:4px;">${escapeHtml(p.summary)}</div>` : ""}
-            </div>
-            <span class="mono-num" style="font-size:11px;color:var(--text-muted);">Slots ${p.planner_slot} → ${p.builder_slot} → ${p.qa_slot}</span>
-          </div>`
+            <div class="history-row">
+              <div>
+                <strong>Pipeline: ${escapeHtml(p.title)}</strong>
+                <span class="status-pill status-${escapeHtml(p.status)}" style="margin-left:8px;">${escapeHtml(p.stage)}</span>
+                ${p.qa_verdict ? `<span class="model-pill mono-num" style="margin-left:6px;">QA: ${escapeHtml(p.qa_verdict)}</span>` : ""}
+                ${p.repair_rounds ? `<span class="reserve-pill" style="margin-left:6px;">Auto-reparado ×${p.repair_rounds}</span>` : ""}
+                ${p.summary ? `<div style="font-size:11.5px;color:var(--text-secondary);margin-top:4px;">${escapeHtml(p.summary)}</div>` : ""}
+              </div>
+              <span class="mono-num" style="font-size:11px;color:var(--text-muted);">Slots ${p.planner_slot} → ${p.builder_slot} → ${p.qa_slot}</span>
+            </div>`
       )
       .join("");
 
@@ -796,10 +803,17 @@
           <div>
             <h3 class="panel-title">Workspace &amp; Diff</h3>
             <div class="mono-num" style="font-size:11px;color:var(--text-muted);margin-top:2px;">
-              ${escapeHtml(rt.cwd || state.data.config?.default_cwd || "")}${d.branch ? ` · ${escapeHtml(d.branch)}` : ""}
+              ${escapeHtml(rt.cwd || state.data.config?.default_cwd || "")}${d.branch ? ` · ${escapeHtml(d.branch)}` : ""}${d.commits ? ` · +${d.commits} commit(s)` : ""}
             </div>
           </div>
-          <div style="display:flex;gap:6px;">
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+            ${
+              d.apply_check && d.diff
+                ? `<span class="status-pill ${d.apply_check.can_apply ? "status-done" : "status-error"}" title="${escapeHtml(d.apply_check.detail || "")}">${d.apply_check.can_apply ? "Sin conflictos" : "Conflictos"}</span>`
+                : ""
+            }
+            <button id="focusRunGatesBtn" class="btn btn-sm btn-ghost" type="button">Correr Gates</button>
+            <button id="focusFairySumBtn" class="btn btn-sm btn-ghost" type="button" title="Resumir diff y sugerir commit usando Ollama local ($0)">Resumen $0</button>
             ${
               d.worktree
                 ? `<button id="focusApplyWt" class="btn btn-sm btn-primary" type="button">Aplicar al repo</button>
@@ -808,6 +822,19 @@
             }
           </div>
         </div>
+
+        ${
+          (d.quality_gates || rt.quality_gates || []).length
+            ? `<div style="display:flex;gap:6px;flex-wrap:wrap;">${(d.quality_gates || rt.quality_gates)
+                .map(
+                  (g) =>
+                    `<span class="status-pill ${g.ok ? "status-done" : "status-error"}" title="${escapeHtml(g.output || "")}">${g.ok ? "PASS" : "FAIL"} · ${escapeHtml(g.command.slice(0, 36))}</span>`
+                )
+                .join("")}</div>`
+            : ""
+        }
+
+        <div id="focusFairyBox" class="supervisor-note" style="display:none;"></div>
 
         <div class="focus-files-list">
           ${
@@ -818,6 +845,12 @@
         </div>
 
         <div class="focus-diff">${formatDiff(d.diff)}</div>
+
+        ${
+          d.worktree
+            ? `<input id="focusCommitMsgInput" class="field-input" type="text" placeholder="Mensaje de commit opcional al aplicar (o pulsa Resumen $0)...">`
+            : ""
+        }
 
         <div class="diff-feedback-bar">
           <input id="focusDiffFbInput" class="field-input" type="text" placeholder="Pedir corrección sobre este diff...">
@@ -874,8 +907,47 @@
     if (applyBtn) {
       applyBtn.addEventListener("click", async () => {
         try {
-          const r = await api(`/api/slots/${s.id}/worktree/apply`, { method: "POST" });
+          const cmEl = document.getElementById("focusCommitMsgInput");
+          const commit_message = cmEl ? cmEl.value.trim() : "";
+          const r = await api(`/api/slots/${s.id}/worktree/apply`, {
+            method: "POST",
+            body: JSON.stringify({ commit_message: commit_message || null }),
+          });
           showToast(r.message);
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    }
+
+    const gatesBtn = document.getElementById("focusRunGatesBtn");
+    if (gatesBtn) {
+      gatesBtn.addEventListener("click", async () => {
+        showToast("Ejecutando Quality Gates...");
+        try {
+          const r = await api(`/api/slots/${s.id}/quality-gates`, { method: "POST" });
+          showToast(r.ok ? "Quality Gates: PASS" : "Quality Gates: FAIL");
+          refreshFocusDiff();
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    }
+
+    const fairyBtn = document.getElementById("focusFairySumBtn");
+    if (fairyBtn) {
+      fairyBtn.addEventListener("click", async () => {
+        showToast("Fairy Local (RTX 3050 · $0) analizando diff...");
+        try {
+          const r = await api(`/api/slots/${s.id}/summarize-diff`, { method: "POST" });
+          const box = document.getElementById("focusFairyBox");
+          if (box) {
+            box.style.display = "flex";
+            box.innerHTML = `<span><strong>Fairy Local ($0):</strong> ${escapeHtml(r.summary || "")}</span>`;
+          }
+          const cmEl = document.getElementById("focusCommitMsgInput");
+          if (cmEl && r.commit_message) cmEl.value = r.commit_message;
+          showToast("Resumen local listo ($0)");
         } catch (err) {
           showToast(err.message);
         }
@@ -993,11 +1065,19 @@
 
   document.getElementById("saveCwdBtn").addEventListener("click", async () => {
     const default_cwd = els.defaultCwdInput.value.trim();
-    if (!default_cwd) return;
-    await api("/api/settings", { method: "POST", body: JSON.stringify({ default_cwd }) });
-    els.missionCwd.value = default_cwd;
-    els.pipeCwd.value = default_cwd;
-    showToast("Directorio guardado");
+    const rawGates = els.qualityGatesInput ? els.qualityGatesInput.value : "";
+    const quality_gates = rawGates.split(";").map((x) => x.trim()).filter(Boolean);
+    await api("/api/settings", { method: "POST", body: JSON.stringify({ default_cwd: default_cwd || undefined, quality_gates }) });
+    if (default_cwd) {
+      els.missionCwd.value = default_cwd;
+      els.pipeCwd.value = default_cwd;
+    }
+    showToast("Directorio y Quality Gates guardados");
+  });
+
+  document.getElementById("unloadVramBtn").addEventListener("click", async () => {
+    const r = await api("/api/ollama/unload", { method: "POST" });
+    showToast(r.message || "VRAM liberada");
   });
 
   document.getElementById("refreshAuthBtn").addEventListener("click", async () => {
