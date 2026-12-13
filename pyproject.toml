@@ -1,0 +1,10 @@
+[project]
+name = "eter-swarm"
+version = "0.1.0"
+description = ".eter Swarm — Multi-Account Codex Supervisor Harness & Visual Mission Control"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "websockets>=13.0",
+]

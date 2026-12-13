@@ -1,0 +1,1115 @@
+(() => {
+  const state = {
+    data: null,
+    ws: null,
+    view: "squad",
+    focusSlotId: 1,
+    focusTab: "stream", // stream | final
+    missionMode: "broadcast",
+    selectedSlots: new Set([1, 3, 4, 5]),
+    missionImages: [], // { path, name, preview }
+    diffs: {},
+  };
+
+  const AVATARS = { 1: "A1", 2: "H2", 3: "S3", 4: "Q4", 5: "B5" };
+
+  const EFFORT_LABELS = {
+    low: "Bajo",
+    medium: "Medio",
+    high: "Alto",
+    xhigh: "Extra Alto",
+    max: "Máximo",
+    ultra: "Ultra",
+    persistent: "Persistente",
+  };
+
+  const els = {
+    themeSelect: document.getElementById("themeSelect"),
+    miniRoster: document.getElementById("miniRoster"),
+    squadGrid: document.getElementById("squadGrid"),
+    statAuth: document.getElementById("statAuth"),
+    statRunning: document.getElementById("statRunning"),
+    statWs: document.getElementById("statWs"),
+    pageHeading: document.getElementById("pageHeading"),
+    defaultCwdInput: document.getElementById("defaultCwdInput"),
+    quickWorktreeToggle: document.getElementById("quickWorktreeToggle"),
+    missionTitle: document.getElementById("missionTitle"),
+    missionCwd: document.getElementById("missionCwd"),
+    missionPrompt: document.getElementById("missionPrompt"),
+    missionPromptLabel: document.getElementById("missionPromptLabel"),
+    missionWorktree: document.getElementById("missionWorktree"),
+    missionSlotPicker: document.getElementById("missionSlotPicker"),
+    teamPromptsContainer: document.getElementById("teamPromptsContainer"),
+    missionDropzone: document.getElementById("missionDropzone"),
+    missionFileInput: document.getElementById("missionFileInput"),
+    missionImgStrip: document.getElementById("missionImgStrip"),
+    pipeTitle: document.getElementById("pipeTitle"),
+    pipeCwd: document.getElementById("pipeCwd"),
+    pipePlanner: document.getElementById("pipePlanner"),
+    pipeBuilder: document.getElementById("pipeBuilder"),
+    pipeQa: document.getElementById("pipeQa"),
+    pipeGoal: document.getElementById("pipeGoal"),
+    pipelinesStrip: document.getElementById("pipelinesStrip"),
+    kanbanBoard: document.getElementById("kanbanBoard"),
+    kbTitle: document.getElementById("kbTitle"),
+    kbSlot: document.getElementById("kbSlot"),
+    kbWorktree: document.getElementById("kbWorktree"),
+    kbPrompt: document.getElementById("kbPrompt"),
+    compareGrid: document.getElementById("compareGrid"),
+    focusSlotTabs: document.getElementById("focusSlotTabs"),
+    focusSplitContainer: document.getElementById("focusSplitContainer"),
+    historyList: document.getElementById("historyList"),
+    toast: document.getElementById("toast"),
+  };
+
+  const HEADINGS = {
+    squad: "Escuadrón · 5 Cuentas",
+    focus: "Foco Split · Agente & Workspace",
+    mission: "Broadcast & Equipo",
+    kanban: "Kanban & Pipeline Automático",
+    compare: "Comparador & Diffs en Vivo",
+    supervisor: "Control Supervisor & Historial SQLite",
+  };
+
+  let toastTimer = null;
+  function showToast(msg) {
+    els.toast.textContent = msg;
+    els.toast.classList.add("is-open");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => els.toast.classList.remove("is-open"), 3000);
+  }
+
+  function escapeHtml(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function fmtCtx(n) {
+    if (!n) return "";
+    return n >= 1000 ? `${Math.round(n / 1000)}k` : String(n);
+  }
+
+  function effortLabel(e) {
+    return EFFORT_LABELS[e] || e || "Medio";
+  }
+
+  async function api(path, opts = {}) {
+    const res = await fetch(path, {
+      headers: { "Content-Type": "application/json" },
+      ...opts,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+    return data;
+  }
+
+  function applyTheme(themeName, eterTheme) {
+    document.documentElement.setAttribute("data-theme", themeName || "sekai-eter");
+    els.themeSelect.value = themeName || "sekai-eter";
+    if (eterTheme) {
+      document.documentElement.style.setProperty("--eter-c1", eterTheme.c1 || "#c08cf2");
+      document.documentElement.style.setProperty("--eter-c2", eterTheme.c2 || "#8ea3ff");
+      document.documentElement.style.setProperty("--eter-c3", eterTheme.c3 || "#ff75ac");
+    }
+  }
+
+  function statusLabel(st) {
+    return { idle: "En espera", running: "Activo", done: "Listo", error: "Error", stopped: "Detenido" }[st] || st;
+  }
+
+  function resolveDisplayModel(slot) {
+    const rt = slot.runtime || {};
+    const slug = rt.active_model || slot.model || slot.recommended?.model || "auto";
+    const found = (slot.available_models || []).find((m) => m.slug === slug);
+    const name = found ? found.display_name : slug;
+    const eff = rt.active_effort || (slot.model ? slot.effort : slot.recommended?.effort) || slot.effort || "medium";
+    return { slug, name, effort: eff, isAuto: !slot.model };
+  }
+
+  // Image upload helper (drag/drop or Ctrl+V)
+  async function uploadImageFile(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = async () => {
+        try {
+          const r = await api("/api/uploads", {
+            method: "POST",
+            body: JSON.stringify({ filename: file.name || "captura.png", data_url: reader.result }),
+          });
+          resolve({ path: r.path, name: r.name, preview: reader.result });
+        } catch (err) {
+          reject(err);
+        }
+      };
+      reader.onerror = () => reject(new Error("No se pudo leer la imagen"));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function renderMissionImages() {
+    els.missionImgStrip.innerHTML = state.missionImages
+      .map(
+        (img, idx) => `
+          <span class="img-chip">
+            <img src="${img.preview}" alt="Captura adjunta ${idx + 1}">
+            <span>${escapeHtml(img.name)}</span>
+            <button type="button" class="btn btn-sm btn-ghost" data-rm-img="${idx}" style="padding:1px 6px;min-height:20px;">×</button>
+          </span>`
+      )
+      .join("");
+    els.missionImgStrip.querySelectorAll("[data-rm-img]").forEach((b) => {
+      b.addEventListener("click", () => {
+        state.missionImages.splice(Number(b.dataset.rmImg), 1);
+        renderMissionImages();
+      });
+    });
+  }
+
+  async function handleFiles(files) {
+    for (const f of Array.from(files || [])) {
+      if (!f.type.startsWith("image/")) continue;
+      try {
+        const up = await uploadImageFile(f);
+        state.missionImages.push(up);
+        renderMissionImages();
+        showToast(`Captura adjunta: ${up.name}`);
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+  }
+
+  function renderTelemetry() {
+    if (!state.data) return;
+    const slots = state.data.slots || [];
+    const logged = slots.filter((s) => s.runtime?.auth?.logged_in).length;
+    const running = slots.filter((s) => s.runtime?.status === "running").length;
+    els.statAuth.textContent = `${logged}/${slots.length}`;
+    els.statRunning.textContent = String(running);
+  }
+
+  function renderMiniRoster() {
+    if (!state.data) return;
+    els.miniRoster.innerHTML = state.data.slots
+      .map((s) => {
+        const st = s.runtime?.status || "idle";
+        const dm = resolveDisplayModel(s);
+        return `
+          <button class="roster-item" type="button" data-jump-slot="${s.id}" title="${escapeHtml(dm.name)} · ${escapeHtml(effortLabel(dm.effort))}">
+            <span class="roster-left">
+              <span class="slot-dot" style="background:${escapeHtml(s.accent)}"></span>
+              <span class="roster-name">${escapeHtml(s.code)} · ${escapeHtml(dm.name)}</span>
+            </span>
+            <span class="status-pill status-${escapeHtml(st)}">${escapeHtml(s.reserved && st === "idle" ? "Reserva" : statusLabel(st))}</span>
+          </button>`;
+      })
+      .join("");
+
+    els.miniRoster.querySelectorAll("[data-jump-slot]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        openFocusSlot(Number(btn.dataset.jumpSlot));
+      });
+    });
+  }
+
+  function renderConsoleLines(events) {
+    if (!events || !events.length) {
+      return `<div class="log-line kind-system">Listo para recibir instrucciones del supervisor o de Mission Control.</div>`;
+    }
+    return events
+      .slice(-60)
+      .map((ev) => `<div class="log-line kind-${escapeHtml(ev.kind || "event")}">${escapeHtml(ev.text || "")}</div>`)
+      .join("");
+  }
+
+  function buildModelOptions(slot) {
+    const rec = slot.recommended || {};
+    const autoLabel = rec.display_name ? `Auto Supervisor (${rec.display_name})` : "Auto Supervisor";
+    const opts = [`<option value="" ${!slot.model ? "selected" : ""}>${escapeHtml(autoLabel)}</option>`];
+    (slot.available_models || []).forEach((m) => {
+      const ctx = fmtCtx(m.context_window);
+      const label = ctx ? `${m.display_name} (${ctx})` : m.display_name;
+      opts.push(`<option value="${escapeHtml(m.slug)}" ${slot.model === m.slug ? "selected" : ""}>${escapeHtml(label)}</option>`);
+    });
+    return opts.join("");
+  }
+
+  function buildEffortOptions(slot) {
+    const models = slot.available_models || [];
+    const targetSlug = slot.model || slot.recommended?.model;
+    const found = models.find((m) => m.slug === targetSlug) || models[0];
+    const efforts = found?.efforts?.length ? found.efforts : ["low", "medium", "high", "xhigh", "max"];
+    const cur = slot.effort || slot.recommended?.effort || "medium";
+    return efforts
+      .map((e) => `<option value="${escapeHtml(e)}" ${cur === e ? "selected" : ""}>${escapeHtml(effortLabel(e))}</option>`)
+      .join("");
+  }
+
+  function renderSquad() {
+    if (!state.data) return;
+    const defCwd = state.data.config?.default_cwd || "";
+    if (!els.defaultCwdInput.value) els.defaultCwdInput.value = defCwd;
+    if (!els.missionCwd.value) els.missionCwd.value = defCwd;
+    if (!els.pipeCwd.value) els.pipeCwd.value = defCwd;
+
+    els.squadGrid.innerHTML = state.data.slots
+      .map((s) => {
+        const rt = s.runtime || {};
+        const st = rt.status || "idle";
+        const logged = Boolean(rt.auth?.logged_in);
+        const isRunning = st === "running";
+        const dm = resolveDisplayModel(s);
+        const rec = s.recommended || {};
+        const totals = s.totals || { runs: 0, input_tokens: 0, output_tokens: 0 };
+        const totText = totals.runs
+          ? `${totals.runs} corridas · ${(totals.input_tokens + totals.output_tokens).toLocaleString()} tok acum.`
+          : `Perfil: slot-${s.id}`;
+        const noteText = rt.routing_reason || rec.reason || "Listo para enrutamiento automático.";
+        const canResume = Boolean(rt.thread_id);
+
+        return `
+          <article class="slot-card" data-slot="${s.id}">
+            <div class="slot-accent-bar" style="background:${escapeHtml(s.accent)}"></div>
+            <div class="slot-head">
+              <div class="slot-head-left">
+                <div class="agent-avatar" style="color:${escapeHtml(s.accent)};background:${escapeHtml(s.accent)}1f;">${AVATARS[s.id] || `U${s.id}`}</div>
+                <div class="slot-id-group">
+                  <div class="slot-code-row" style="flex-wrap:wrap;">
+                    <span class="slot-code mono-num" style="color:${escapeHtml(s.accent)}">${escapeHtml(s.code)}</span>
+                    <span class="status-pill status-${escapeHtml(st)}">${escapeHtml(statusLabel(st))}</span>
+                    <span class="model-pill mono-num">
+                      ${dm.isAuto ? "Auto · " : ""}${escapeHtml(dm.name)} · ${escapeHtml(effortLabel(dm.effort))}
+                    </span>
+                    ${s.reserved ? `<span class="reserve-pill">Reserva · Baja cuota</span>` : ""}
+                    ${rt.worktree_branch ? `<span class="status-pill status-idle">${escapeHtml(rt.worktree_branch)}</span>` : ""}
+                  </div>
+                  <h3 class="slot-name">${escapeHtml(s.name)}</h3>
+                  <p class="slot-role">${escapeHtml(s.role)}</p>
+                </div>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <span class="auth-badge ${logged ? "auth-ok" : "auth-missing"}" title="${escapeHtml(rt.auth?.detail || "")}">
+                  ${logged ? "Conectada" : "Sin login"}
+                </span>
+                <button class="btn btn-sm" type="button" data-focus-slot="${s.id}">Foco Split</button>
+                <button class="btn btn-sm btn-ghost" type="button" data-toggle-reserve="${s.id}" data-reserved="${s.reserved ? "1" : "0"}">
+                  ${s.reserved ? "Activar" : "Reservar"}
+                </button>
+                <button class="btn btn-sm btn-ghost" type="button" data-login-slot="${s.id}">Login</button>
+              </div>
+            </div>
+
+            <div class="supervisor-note">
+              <span><strong>Criterio:</strong> ${escapeHtml(noteText)}</span>
+              ${
+                s.model
+                  ? `<button class="btn btn-sm btn-ghost" type="button" data-auto-slot="${s.id}" style="padding:3px 8px;font-size:11px;">Volver a Auto</button>`
+                  : `<span class="mono-num" style="font-size:11px;color:var(--text-muted);">${(s.available_models || []).length} modelos</span>`
+              }
+            </div>
+
+            <div class="slot-controls-row">
+              <label class="field">
+                <span class="field-label">Modelo de la cuenta</span>
+                <select class="field-select" data-field="model" data-slot-id="${s.id}">
+                  ${buildModelOptions(s)}
+                </select>
+              </label>
+              <label class="field">
+                <span class="field-label">Esfuerzo</span>
+                <select class="field-select" data-field="effort" data-slot-id="${s.id}">
+                  ${buildEffortOptions(s)}
+                </select>
+              </label>
+              <label class="field">
+                <span class="field-label">Sandbox</span>
+                <select class="field-select" data-field="sandbox" data-slot-id="${s.id}">
+                  <option value="workspace-write" ${s.sandbox === "workspace-write" ? "selected" : ""}>workspace-write</option>
+                  <option value="read-only" ${s.sandbox === "read-only" ? "selected" : ""}>read-only</option>
+                </select>
+              </label>
+              <button class="btn btn-sm" type="button" data-save-slot="${s.id}">Aplicar</button>
+            </div>
+
+            <div class="slot-prompt-bar">
+              <input class="field-input" type="text" data-prompt-slot="${s.id}" placeholder="Instrucción directa a ${escapeHtml(s.name)}...">
+              ${
+                canResume
+                  ? `<label style="display:inline-flex;align-items:center;gap:5px;font-size:11px;white-space:nowrap;cursor:pointer;" title="Continuar sesión anterior (${escapeHtml(rt.thread_id)})">
+                      <input type="checkbox" data-resume-slot="${s.id}"> Hilo
+                    </label>`
+                  : ""
+              }
+              ${
+                isRunning
+                  ? `<button class="btn btn-sm btn-danger" type="button" data-stop-slot="${s.id}">Detener</button>`
+                  : `<button class="btn btn-sm btn-primary" type="button" data-send-slot="${s.id}">Enviar</button>`
+              }
+            </div>
+
+            <div class="slot-console" data-console-slot="${s.id}">
+              ${renderConsoleLines(rt.events)}
+            </div>
+
+            <div class="slot-footer mono-num">
+              <span>${totText}</span>
+              <span>${rt.exit_code !== null && rt.exit_code !== undefined ? `Exit ${rt.exit_code}` : ""}</span>
+            </div>
+          </article>`;
+      })
+      .join("");
+
+    els.squadGrid.querySelectorAll("[data-focus-slot]").forEach((btn) => {
+      btn.addEventListener("click", () => openFocusSlot(Number(btn.dataset.focusSlot)));
+    });
+
+    els.squadGrid.querySelectorAll("[data-login-slot]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        try {
+          const r = await api(`/api/slots/${btn.dataset.loginSlot}/login`, { method: "POST" });
+          showToast(r.message || "Terminal abierta");
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    });
+
+    els.squadGrid.querySelectorAll("[data-toggle-reserve]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const sid = Number(btn.dataset.toggleReserve);
+        const nextVal = btn.dataset.reserved !== "1";
+        await api(`/api/slots/${sid}`, { method: "PATCH", body: JSON.stringify({ reserved: nextVal }) });
+        if (nextVal) state.selectedSlots.delete(sid);
+        else state.selectedSlots.add(sid);
+        showToast(nextVal ? `Slot ${sid} puesto en reserva` : `Slot ${sid} activado`);
+      });
+    });
+
+    els.squadGrid.querySelectorAll("[data-auto-slot]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        await api(`/api/slots/${btn.dataset.autoSlot}`, { method: "PATCH", body: JSON.stringify({ model: "" }) });
+        showToast(`Slot ${btn.dataset.autoSlot} vuelto a Auto Supervisor`);
+      });
+    });
+
+    els.squadGrid.querySelectorAll("[data-save-slot]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const sid = btn.dataset.saveSlot;
+        const model = els.squadGrid.querySelector(`[data-field="model"][data-slot-id="${sid}"]`).value;
+        const effort = els.squadGrid.querySelector(`[data-field="effort"][data-slot-id="${sid}"]`).value;
+        const sandbox = els.squadGrid.querySelector(`[data-field="sandbox"][data-slot-id="${sid}"]`).value;
+        await api(`/api/slots/${sid}`, { method: "PATCH", body: JSON.stringify({ model, effort, sandbox }) });
+        showToast(`Slot ${sid} actualizado`);
+      });
+    });
+
+    els.squadGrid.querySelectorAll("[data-send-slot]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const sid = btn.dataset.sendSlot;
+        const input = els.squadGrid.querySelector(`[data-prompt-slot="${sid}"]`);
+        const resumeBox = els.squadGrid.querySelector(`[data-resume-slot="${sid}"]`);
+        const prompt = input.value.trim();
+        if (!prompt) return;
+        try {
+          await api(`/api/slots/${sid}/dispatch`, {
+            method: "POST",
+            body: JSON.stringify({
+              prompt,
+              cwd: els.defaultCwdInput.value.trim() || state.data.config.default_cwd,
+              use_worktree: els.quickWorktreeToggle.checked,
+              resume: Boolean(resumeBox && resumeBox.checked),
+              auto_route: true,
+            }),
+          });
+          input.value = "";
+          showToast(`Instrucción enviada a Slot ${sid}`);
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    });
+
+    els.squadGrid.querySelectorAll("[data-stop-slot]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        await api(`/api/slots/${btn.dataset.stopSlot}/stop`, { method: "POST" });
+        showToast(`Slot ${btn.dataset.stopSlot} detenido`);
+      });
+    });
+
+    els.squadGrid.querySelectorAll("[data-console-slot]").forEach((box) => {
+      box.scrollTop = box.scrollHeight;
+    });
+  }
+
+  function renderMissionComposer() {
+    if (!state.data) return;
+    els.missionSlotPicker.innerHTML = state.data.slots
+      .map((s) => {
+        const sel = state.selectedSlots.has(s.id);
+        const dm = resolveDisplayModel(s);
+        return `
+          <button class="slot-chip ${sel ? "is-selected" : ""}" type="button" data-pick-slot="${s.id}">
+            <span class="slot-dot" style="background:${escapeHtml(s.accent)}"></span>
+            ${escapeHtml(s.code)} · ${escapeHtml(dm.name)}${s.reserved ? " (Reserva)" : ""}
+          </button>`;
+      })
+      .join("");
+
+    els.missionSlotPicker.querySelectorAll("[data-pick-slot]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const id = Number(btn.dataset.pickSlot);
+        if (state.selectedSlots.has(id)) state.selectedSlots.delete(id);
+        else state.selectedSlots.add(id);
+        renderMissionComposer();
+      });
+    });
+
+    const isTeam = state.missionMode === "team";
+    els.missionPromptLabel.textContent = isTeam
+      ? "Contexto global de equipo (heredado por los slots sin prompt específico)"
+      : "Instrucción maestra (enviada en paralelo a los slots seleccionados)";
+    els.teamPromptsContainer.style.display = isTeam ? "flex" : "none";
+
+    if (isTeam) {
+      els.teamPromptsContainer.innerHTML = state.data.slots
+        .filter((s) => state.selectedSlots.has(s.id))
+        .map(
+          (s) => `
+            <label class="field">
+              <span class="field-label">${escapeHtml(s.code)} · ${escapeHtml(s.name)} — ${escapeHtml(s.role)}</span>
+              <textarea class="field-textarea" rows="2" data-team-prompt="${s.id}" placeholder="Instrucción específica para ${escapeHtml(s.role)} (opcional)..."></textarea>
+            </label>`
+        )
+        .join("");
+    }
+  }
+
+  function renderKanban() {
+    if (!state.data) return;
+    const pipes = (state.data.pipelines || []).slice().reverse();
+    els.pipelinesStrip.innerHTML = pipes
+      .map(
+        (p) => `
+          <div class="history-row">
+            <div>
+              <strong>Pipeline: ${escapeHtml(p.title)}</strong>
+              <span class="status-pill status-${escapeHtml(p.status)}" style="margin-left:8px;">${escapeHtml(p.stage)}</span>
+              ${p.summary ? `<div style="font-size:11.5px;color:var(--text-secondary);margin-top:4px;">${escapeHtml(p.summary)}</div>` : ""}
+            </div>
+            <span class="mono-num" style="font-size:11px;color:var(--text-muted);">Slots ${p.planner_slot} → ${p.builder_slot} → ${p.qa_slot}</span>
+          </div>`
+      )
+      .join("");
+
+    const cols = [
+      { key: "backlog", label: "Cola" },
+      { key: "running", label: "Ejecutando" },
+      { key: "review", label: "En Revisión" },
+      { key: "done", label: "Aprobado" },
+    ];
+    const tasks = state.data.kanban || [];
+    els.kanbanBoard.innerHTML = cols
+      .map((c) => {
+        const items = tasks.filter((t) => t.column_name === c.key);
+        return `
+          <div class="kanban-col">
+            <div class="kanban-col-head">
+              <span>${c.label}</span>
+              <span class="status-pill status-idle mono-num">${items.length}</span>
+            </div>
+            ${
+              items.length
+                ? items
+                    .map(
+                      (t) => `
+                        <article class="kanban-card">
+                          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                            <h4 class="kanban-card-title">${escapeHtml(t.title)}</h4>
+                            <span class="status-pill status-idle mono-num">S${t.slot_id}</span>
+                          </div>
+                          <p class="kanban-card-prompt">${escapeHtml(t.prompt)}</p>
+                          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                            ${c.key === "backlog" ? `<button class="btn btn-sm btn-primary" type="button" data-kb-launch="${t.id}">Lanzar</button>` : ""}
+                            ${c.key === "review" ? `<button class="btn btn-sm btn-primary" type="button" data-kb-approve="${t.id}">Aprobar</button>` : ""}
+                            <button class="btn btn-sm btn-ghost" type="button" data-kb-del="${t.id}">Quitar</button>
+                          </div>
+                        </article>`
+                    )
+                    .join("")
+                : `<span style="font-size:11.5px;color:var(--text-muted);">Vacío</span>`
+            }
+          </div>`;
+      })
+      .join("");
+
+    els.kanbanBoard.querySelectorAll("[data-kb-launch]").forEach((b) => {
+      b.addEventListener("click", async () => {
+        try {
+          await api(`/api/kanban/${b.dataset.kbLaunch}/launch`, { method: "POST" });
+          showToast("Tarjeta lanzada al escuadrón");
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    });
+
+    els.kanbanBoard.querySelectorAll("[data-kb-approve]").forEach((b) => {
+      b.addEventListener("click", async () => {
+        await api(`/api/kanban/${b.dataset.kbApprove}`, { method: "PATCH", body: JSON.stringify({ column_name: "done" }) });
+        showToast("Tarjeta aprobada");
+      });
+    });
+
+    els.kanbanBoard.querySelectorAll("[data-kb-del]").forEach((b) => {
+      b.addEventListener("click", async () => {
+        await api(`/api/kanban/${b.dataset.kbDel}`, { method: "DELETE" });
+      });
+    });
+  }
+
+  function formatDiff(diffText) {
+    if (!diffText || !diffText.trim()) return `<span style="color:var(--text-muted)">Sin cambios en Git.</span>`;
+    return diffText
+      .split("\n")
+      .slice(0, 260)
+      .map((line) => {
+        const esc = escapeHtml(line);
+        if (line.startsWith("+") && !line.startsWith("+++")) return `<span class="diff-add">${esc}</span>`;
+        if (line.startsWith("-") && !line.startsWith("---")) return `<span class="diff-del">${esc}</span>`;
+        if (line.startsWith("@@")) return `<span class="diff-hunk">${esc}</span>`;
+        return esc;
+      })
+      .join("\n");
+  }
+
+  async function refreshDiffs() {
+    if (!state.data) return;
+    await Promise.all(
+      state.data.slots.map(async (s) => {
+        try {
+          state.diffs[s.id] = await api(`/api/slots/${s.id}/diff`);
+        } catch {
+          state.diffs[s.id] = { diff: "", files: 0, worktree: false };
+        }
+      })
+    );
+    renderCompare();
+  }
+
+  function renderCompare() {
+    if (!state.data) return;
+    els.compareGrid.innerHTML = state.data.slots
+      .map((s) => {
+        const rt = s.runtime || {};
+        const dm = resolveDisplayModel(s);
+        const d = state.diffs[s.id] || { diff: "", files: 0, worktree: false };
+        return `
+          <article class="compare-card">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+              <div>
+                <span class="slot-code" style="color:${escapeHtml(s.accent)}">${escapeHtml(s.code)}</span>
+                <strong style="margin-left:6px;">${escapeHtml(s.name)}</strong>
+                <span class="model-pill mono-num" style="margin-left:6px;">${escapeHtml(dm.name)} · ${escapeHtml(effortLabel(dm.effort))}</span>
+              </div>
+              <span class="status-pill status-${escapeHtml(rt.status || "idle")}">${escapeHtml(statusLabel(rt.status || "idle"))}</span>
+            </div>
+            <div class="compare-output">${escapeHtml(rt.last_message || "Aún sin respuesta final.")}</div>
+            <div style="display:flex;align-items:center;justify-content:space-between;font-size:11px;color:var(--text-muted);">
+              <span>Git Diff (${d.files || 0} archivos)${d.branch ? ` · ${escapeHtml(d.branch)}` : ""}</span>
+              <div style="display:flex;gap:6px;">
+                ${
+                  d.worktree
+                    ? `<button class="btn btn-sm btn-primary" type="button" data-apply-wt="${s.id}">Aplicar</button>
+                       <button class="btn btn-sm btn-ghost" type="button" data-clean-wt="${s.id}">Limpiar</button>`
+                    : ""
+                }
+              </div>
+            </div>
+            <div class="diff-viewer">${formatDiff(d.diff)}</div>
+            <div class="diff-feedback-bar">
+              <input class="field-input" type="text" data-fb-input="${s.id}" placeholder="Pedir corrección sobre este diff (continúa el hilo)...">
+              <button class="btn btn-sm" type="button" data-fb-send="${s.id}">Corregir</button>
+            </div>
+          </article>`;
+      })
+      .join("");
+
+    els.compareGrid.querySelectorAll("[data-apply-wt]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        try {
+          const r = await api(`/api/slots/${btn.dataset.applyWt}/worktree/apply`, { method: "POST" });
+          showToast(r.message);
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    });
+
+    els.compareGrid.querySelectorAll("[data-clean-wt]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const r = await api(`/api/slots/${btn.dataset.cleanWt}/worktree/cleanup`, { method: "POST" });
+        showToast(r.message);
+        refreshDiffs();
+      });
+    });
+
+    els.compareGrid.querySelectorAll("[data-fb-send]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const sid = btn.dataset.fbSend;
+        const inp = els.compareGrid.querySelector(`[data-fb-input="${sid}"]`);
+        const fb = inp.value.trim();
+        if (!fb) return;
+        try {
+          await api(`/api/slots/${sid}/diff-feedback`, { method: "POST", body: JSON.stringify({ feedback: fb }) });
+          inp.value = "";
+          showToast(`Corrección enviada a Slot ${sid} sobre su worktree`);
+          switchView("squad");
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    });
+  }
+
+  function renderHistory() {
+    if (!state.data) return;
+    const list = state.data.recent_runs || [];
+    if (!list.length) {
+      els.historyList.innerHTML = `<div style="color:var(--text-muted);font-size:12px;">Sin corridas registradas en SQLite aún.</div>`;
+      return;
+    }
+    els.historyList.innerHTML = list
+      .map(
+        (r) => `
+          <div class="history-row">
+            <div>
+              <strong>Slot ${r.slot_id} · ${escapeHtml(r.model || "auto")} (${escapeHtml(effortLabel(r.effort))})</strong>
+              <span class="status-pill status-${escapeHtml(r.status || "idle")}" style="margin-left:6px;">${escapeHtml(statusLabel(r.status || "idle"))}</span>
+              <div style="font-size:11.5px;color:var(--text-secondary);margin-top:4px;">${escapeHtml((r.prompt || "").slice(0, 180))}</div>
+            </div>
+            <div class="mono-num" style="font-size:11px;color:var(--text-muted);text-align:right;white-space:nowrap;">
+              ${((r.input_tokens || 0) + (r.output_tokens || 0)).toLocaleString()} tok<br>
+              ${new Date((r.started_at || 0) * 1000).toLocaleString()}
+            </div>
+          </div>`
+      )
+      .join("");
+  }
+
+  async function openFocusSlot(slotId) {
+    state.focusSlotId = slotId;
+    switchView("focus");
+    await refreshFocusDiff();
+  }
+
+  async function refreshFocusDiff() {
+    if (!state.data) return;
+    try {
+      state.diffs[state.focusSlotId] = await api(`/api/slots/${state.focusSlotId}/diff`);
+    } catch {
+      state.diffs[state.focusSlotId] = { diff: "", status: "", files: 0, worktree: false };
+    }
+    renderFocus();
+  }
+
+  function renderFocus() {
+    if (!state.data || !els.focusSlotTabs || !els.focusSplitContainer) return;
+    els.focusSlotTabs.innerHTML = state.data.slots
+      .map((s) => {
+        const active = s.id === state.focusSlotId;
+        const dm = resolveDisplayModel(s);
+        return `
+          <button class="slot-chip ${active ? "is-selected" : ""}" type="button" data-switch-focus="${s.id}">
+            <span class="slot-dot" style="background:${escapeHtml(s.accent)}"></span>
+            ${escapeHtml(s.code)} · ${escapeHtml(s.name)} (${escapeHtml(dm.name)})
+          </button>`;
+      })
+      .join("");
+
+    els.focusSlotTabs.querySelectorAll("[data-switch-focus]").forEach((b) => {
+      b.addEventListener("click", () => openFocusSlot(Number(b.dataset.switchFocus)));
+    });
+
+    const s = state.data.slots.find((x) => x.id === state.focusSlotId) || state.data.slots[0];
+    if (!s) return;
+    const rt = s.runtime || {};
+    const st = rt.status || "idle";
+    const isRunning = st === "running";
+    const dm = resolveDisplayModel(s);
+    const d = state.diffs[s.id] || { diff: "", status: "", files: 0, worktree: false };
+    const statusLines = (d.status || "").split("\n").filter((x) => x.trim());
+
+    els.focusSplitContainer.innerHTML = `
+      <div class="focus-pane">
+        <div class="slot-head">
+          <div class="slot-head-left">
+            <div class="agent-avatar" style="color:${escapeHtml(s.accent)};background:${escapeHtml(s.accent)}1f;">${AVATARS[s.id] || `U${s.id}`}</div>
+            <div class="slot-id-group">
+              <div class="slot-code-row" style="flex-wrap:wrap;">
+                <span class="slot-code mono-num" style="color:${escapeHtml(s.accent)}">${escapeHtml(s.code)}</span>
+                <span class="status-pill status-${escapeHtml(st)}">${escapeHtml(statusLabel(st))}</span>
+                <span class="model-pill mono-num">${dm.isAuto ? "Auto · " : ""}${escapeHtml(dm.name)} · ${escapeHtml(effortLabel(dm.effort))}</span>
+              </div>
+              <h3 class="slot-name">${escapeHtml(s.name)}</h3>
+              <p class="slot-role">${escapeHtml(s.role)}</p>
+            </div>
+          </div>
+          <div class="mode-switch">
+            <button class="mode-btn ${state.focusTab === "stream" ? "is-active" : ""}" type="button" data-ftab="stream">Stream</button>
+            <button class="mode-btn ${state.focusTab === "final" ? "is-active" : ""}" type="button" data-ftab="final">Respuesta</button>
+          </div>
+        </div>
+
+        <div class="focus-stream" id="focusStreamBox">
+          ${
+            state.focusTab === "final"
+              ? `<div class="log-line kind-assistant">${escapeHtml(rt.last_message || "Aún sin respuesta final.")}</div>`
+              : renderConsoleLines(rt.events)
+          }
+        </div>
+
+        <div class="panel-box cream-panel" style="padding:14px;">
+          <textarea id="focusPromptInput" class="field-textarea" rows="3" placeholder="Enviar orden o seguimiento a ${escapeHtml(s.name)}..."></textarea>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+            <div style="display:flex;gap:14px;align-items:center;font-size:12px;">
+              ${
+                rt.thread_id
+                  ? `<label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;"><input id="focusResumeChk" type="checkbox" checked> Continuar hilo</label>`
+                  : `<span style="opacity:0.7;">Hilo nuevo</span>`
+              }
+              <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;"><input id="focusWorktreeChk" type="checkbox" ${rt.worktree_path || els.quickWorktreeToggle.checked ? "checked" : ""}> Worktree</label>
+            </div>
+            ${
+              isRunning
+                ? `<button id="focusStopBtn" class="btn btn-sm btn-danger" type="button">Detener</button>`
+                : `<button id="focusSendBtn" class="btn btn-sm btn-primary" type="button">Enviar a ${escapeHtml(s.code)}</button>`
+            }
+          </div>
+        </div>
+      </div>
+
+      <div class="focus-pane">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <div>
+            <h3 class="panel-title">Workspace &amp; Diff</h3>
+            <div class="mono-num" style="font-size:11px;color:var(--text-muted);margin-top:2px;">
+              ${escapeHtml(rt.cwd || state.data.config?.default_cwd || "")}${d.branch ? ` · ${escapeHtml(d.branch)}` : ""}
+            </div>
+          </div>
+          <div style="display:flex;gap:6px;">
+            ${
+              d.worktree
+                ? `<button id="focusApplyWt" class="btn btn-sm btn-primary" type="button">Aplicar al repo</button>
+                   <button id="focusCleanWt" class="btn btn-sm btn-ghost" type="button">Limpiar</button>`
+                : ""
+            }
+          </div>
+        </div>
+
+        <div class="focus-files-list">
+          ${
+            statusLines.length
+              ? statusLines.map((ln) => `<div>${escapeHtml(ln)}</div>`).join("")
+              : `<span style="color:var(--text-muted);">Sin archivos modificados en Git.</span>`
+          }
+        </div>
+
+        <div class="focus-diff">${formatDiff(d.diff)}</div>
+
+        <div class="diff-feedback-bar">
+          <input id="focusDiffFbInput" class="field-input" type="text" placeholder="Pedir corrección sobre este diff...">
+          <button id="focusDiffFbBtn" class="btn btn-sm" type="button">Corregir</button>
+        </div>
+      </div>
+    `;
+
+    const box = document.getElementById("focusStreamBox");
+    if (box) box.scrollTop = box.scrollHeight;
+
+    els.focusSplitContainer.querySelectorAll("[data-ftab]").forEach((b) => {
+      b.addEventListener("click", () => {
+        state.focusTab = b.dataset.ftab;
+        renderFocus();
+      });
+    });
+
+    const sendBtn = document.getElementById("focusSendBtn");
+    if (sendBtn) {
+      sendBtn.addEventListener("click", async () => {
+        const prompt = document.getElementById("focusPromptInput").value.trim();
+        if (!prompt) return;
+        const resumeChk = document.getElementById("focusResumeChk");
+        const wtChk = document.getElementById("focusWorktreeChk");
+        try {
+          await api(`/api/slots/${s.id}/dispatch`, {
+            method: "POST",
+            body: JSON.stringify({
+              prompt,
+              cwd: els.defaultCwdInput.value.trim() || state.data.config.default_cwd,
+              use_worktree: Boolean(wtChk && wtChk.checked),
+              resume: Boolean(resumeChk && resumeChk.checked),
+              auto_route: true,
+            }),
+          });
+          document.getElementById("focusPromptInput").value = "";
+          showToast(`Enviado a ${s.code}`);
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    }
+
+    const stopBtn = document.getElementById("focusStopBtn");
+    if (stopBtn) {
+      stopBtn.addEventListener("click", async () => {
+        await api(`/api/slots/${s.id}/stop`, { method: "POST" });
+        showToast(`${s.code} detenido`);
+      });
+    }
+
+    const applyBtn = document.getElementById("focusApplyWt");
+    if (applyBtn) {
+      applyBtn.addEventListener("click", async () => {
+        try {
+          const r = await api(`/api/slots/${s.id}/worktree/apply`, { method: "POST" });
+          showToast(r.message);
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    }
+
+    const cleanBtn = document.getElementById("focusCleanWt");
+    if (cleanBtn) {
+      cleanBtn.addEventListener("click", async () => {
+        const r = await api(`/api/slots/${s.id}/worktree/cleanup`, { method: "POST" });
+        showToast(r.message);
+        refreshFocusDiff();
+      });
+    }
+
+    const fbBtn = document.getElementById("focusDiffFbBtn");
+    if (fbBtn) {
+      fbBtn.addEventListener("click", async () => {
+        const fb = document.getElementById("focusDiffFbInput").value.trim();
+        if (!fb) return;
+        try {
+          await api(`/api/slots/${s.id}/diff-feedback`, { method: "POST", body: JSON.stringify({ feedback: fb }) });
+          document.getElementById("focusDiffFbInput").value = "";
+          showToast(`Corrección enviada a ${s.code}`);
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    }
+  }
+
+  function renderAll() {
+    if (!state.data) return;
+    applyTheme(state.data.config?.theme, state.data.eter_theme);
+    renderTelemetry();
+    renderMiniRoster();
+    renderSquad();
+    renderFocus();
+    renderMissionComposer();
+    renderKanban();
+    renderCompare();
+    renderHistory();
+  }
+
+  function switchView(view) {
+    state.view = view;
+    els.pageHeading.textContent = HEADINGS[view] || ".eter Swarm";
+    document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("is-active", b.dataset.view === view));
+    document.querySelectorAll(".view-panel").forEach((p) => p.classList.toggle("is-visible", p.id === `view-${view}`));
+    if (view === "compare") refreshDiffs();
+    if (view === "focus") refreshFocusDiff();
+  }
+
+  function connectWs() {
+    const proto = location.protocol === "https:" ? "wss" : "ws";
+    const ws = new WebSocket(`${proto}://${location.host}/ws`);
+    state.ws = ws;
+    ws.onopen = () => (els.statWs.textContent = "En vivo");
+    ws.onclose = () => {
+      els.statWs.textContent = "Reconectando";
+      setTimeout(connectWs, 1500);
+    };
+    ws.onmessage = (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.type === "state") {
+        state.data = msg.state;
+        renderAll();
+      } else if (msg.type === "slot_update" && state.data) {
+        const slot = state.data.slots.find((s) => s.id === msg.slot.slot_id);
+        if (slot) {
+          slot.runtime = msg.slot;
+          renderTelemetry();
+          renderMiniRoster();
+          renderSquad();
+          if (state.view === "focus" && state.focusSlotId === msg.slot.slot_id) refreshFocusDiff();
+          if (state.view === "compare") refreshDiffs();
+        }
+      } else if (msg.type === "slot_event" && state.data) {
+        const slot = state.data.slots.find((s) => s.id === msg.slot_id);
+        if (slot) {
+          slot.runtime.events = slot.runtime.events || [];
+          slot.runtime.events.push(msg.event);
+          const targets = [document.querySelector(`[data-console-slot="${msg.slot_id}"]`)];
+          if (state.view === "focus" && state.focusSlotId === msg.slot_id && state.focusTab === "stream") {
+            targets.push(document.getElementById("focusStreamBox"));
+          }
+          targets.filter(Boolean).forEach((box) => {
+            const line = document.createElement("div");
+            line.className = `log-line kind-${msg.event.kind || "event"}`;
+            line.textContent = msg.event.text || "";
+            box.appendChild(line);
+            box.scrollTop = box.scrollHeight;
+          });
+        }
+      }
+    };
+  }
+
+  // Static listeners
+  document.querySelectorAll(".nav-btn").forEach((b) => b.addEventListener("click", () => switchView(b.dataset.view)));
+  document.querySelectorAll(".mode-btn").forEach((b) => {
+    b.addEventListener("click", () => {
+      state.missionMode = b.dataset.mode;
+      document.querySelectorAll(".mode-btn").forEach((x) => x.classList.toggle("is-active", x === b));
+      renderMissionComposer();
+    });
+  });
+
+  els.themeSelect.addEventListener("change", async () => {
+    const theme = els.themeSelect.value;
+    applyTheme(theme, state.data?.eter_theme);
+    await api("/api/settings", { method: "POST", body: JSON.stringify({ theme }) });
+    showToast(`Tema aplicado: ${els.themeSelect.selectedOptions[0].text}`);
+  });
+
+  document.getElementById("saveCwdBtn").addEventListener("click", async () => {
+    const default_cwd = els.defaultCwdInput.value.trim();
+    if (!default_cwd) return;
+    await api("/api/settings", { method: "POST", body: JSON.stringify({ default_cwd }) });
+    els.missionCwd.value = default_cwd;
+    els.pipeCwd.value = default_cwd;
+    showToast("Directorio guardado");
+  });
+
+  document.getElementById("refreshAuthBtn").addEventListener("click", async () => {
+    showToast("Verificando 5 cuentas Codex...");
+    await api("/api/auth/refresh", { method: "POST" });
+    showToast("Estado de cuentas actualizado");
+  });
+
+  document.getElementById("stopAllBtn").addEventListener("click", async () => {
+    await api("/api/stop-all", { method: "POST" });
+    showToast("Todas las unidades detenidas");
+  });
+
+  document.getElementById("refreshDiffsBtn").addEventListener("click", refreshDiffs);
+  document.getElementById("focusRefreshDiffBtn").addEventListener("click", refreshFocusDiff);
+  document.getElementById("focusBackGridBtn").addEventListener("click", () => switchView("squad"));
+
+  // Image dropzone + Ctrl+V paste
+  document.getElementById("missionPickImgBtn").addEventListener("click", () => els.missionFileInput.click());
+  els.missionFileInput.addEventListener("change", (e) => handleFiles(e.target.files));
+  els.missionDropzone.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    els.missionDropzone.classList.add("is-dragover");
+  });
+  els.missionDropzone.addEventListener("dragleave", () => els.missionDropzone.classList.remove("is-dragover"));
+  els.missionDropzone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    els.missionDropzone.classList.remove("is-dragover");
+    handleFiles(e.dataTransfer.files);
+  });
+  document.addEventListener("paste", (e) => {
+    if (state.view !== "mission") return;
+    const files = Array.from(e.clipboardData?.items || [])
+      .filter((i) => i.type.startsWith("image/"))
+      .map((i) => i.getAsFile())
+      .filter(Boolean);
+    if (files.length) handleFiles(files);
+  });
+
+  document.getElementById("launchMissionBtn").addEventListener("click", async () => {
+    const slots = Array.from(state.selectedSlots).sort((a, b) => a - b);
+    if (!slots.length) return showToast("Selecciona al menos un slot");
+    const per_slot_prompts = {};
+    if (state.missionMode === "team") {
+      document.querySelectorAll("[data-team-prompt]").forEach((ta) => {
+        if (ta.value.trim()) per_slot_prompts[ta.dataset.teamPrompt] = ta.value.trim();
+      });
+    }
+    try {
+      const r = await api("/api/missions", {
+        method: "POST",
+        body: JSON.stringify({
+          title: els.missionTitle.value.trim() || "Misión Swarm",
+          mode: state.missionMode,
+          cwd: els.missionCwd.value.trim() || state.data?.config?.default_cwd,
+          use_worktree: els.missionWorktree.checked,
+          auto_route: true,
+          images: state.missionImages.map((i) => i.path),
+          slots,
+          prompt: els.missionPrompt.value.trim(),
+          per_slot_prompts,
+        }),
+      });
+      state.missionImages = [];
+      renderMissionImages();
+      showToast(`Misión ${r.mission_id} lanzada en ${r.launched.length} slots`);
+      switchView("squad");
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  document.getElementById("addKanbanBtn").addEventListener("click", async () => {
+    const title = els.kbTitle.value.trim();
+    const prompt = els.kbPrompt.value.trim();
+    if (!title || !prompt) return showToast("Completa título e instrucción");
+    await api("/api/kanban", {
+      method: "POST",
+      body: JSON.stringify({
+        title,
+        prompt,
+        slot_id: Number(els.kbSlot.value),
+        cwd: els.pipeCwd.value.trim() || state.data?.config?.default_cwd,
+        use_worktree: els.kbWorktree.value === "1",
+      }),
+    });
+    els.kbTitle.value = "";
+    els.kbPrompt.value = "";
+    showToast("Tarjeta añadida a la cola");
+  });
+
+  document.getElementById("launchPipeBtn").addEventListener("click", async () => {
+    const goal = els.pipeGoal.value.trim();
+    if (!goal) return showToast("Escribe el objetivo del pipeline");
+    try {
+      const p = await api("/api/pipeline", {
+        method: "POST",
+        body: JSON.stringify({
+          title: els.pipeTitle.value.trim() || "Pipeline Swarm",
+          goal,
+          cwd: els.pipeCwd.value.trim() || state.data?.config?.default_cwd,
+          planner_slot: Number(els.pipePlanner.value),
+          builder_slot: Number(els.pipeBuilder.value),
+          qa_slot: Number(els.pipeQa.value),
+        }),
+      });
+      els.pipeGoal.value = "";
+      showToast(`Pipeline ${p.id} iniciado (Plan → Worktree → QA)`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  connectWs();
+})();

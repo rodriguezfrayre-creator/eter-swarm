@@ -1,0 +1,453 @@
+/* ==========================================================================
+   .eter Swarm — Theme Engine (Extensible CSS Variable Architecture)
+   Themes: sekai-eter (Odysseus default), sekaipop-zzz, astral-hsr,
+           new-eridu, eter-sync
+   ========================================================================== */
+
+@font-face {
+  font-family: "Sekai Sans";
+  src: url("/static/assets/sekai/GoogleSansFlex.ttf") format("truetype");
+  font-weight: 100 1000;
+  font-display: swap;
+}
+
+/* 1. Tema Sekai de Eter (estilo exacto de tu Odysseus: ciruela + rosa + crema) */
+:root,
+[data-theme="sekai-eter"] {
+  --theme-label: "Sekai de Eter · Odysseus";
+  --font-ui: "Sekai Sans", "JetBrainsMono Nerd Font", sans-serif;
+  --font-display: "Sekai Sans", "Chakra Petch", sans-serif;
+  --font-mono: "JetBrainsMono Nerd Font", "JetBrains Mono", monospace;
+
+  --bg-canvas: #201823;
+  --bg-surface: rgba(37, 30, 43, 0.94);
+  --bg-elevated: rgba(56, 37, 59, 0.94);
+  --bg-inset: #211926;
+  --bg-hover: #493047;
+
+  --text-primary: #f7edf6;
+  --text-secondary: #d7c3d5;
+  --text-muted: #b8a5b7;
+
+  --border-hairline: #77516f;
+  --border-strong: #a87998;
+
+  --accent: #f3a5e4;
+  --accent-ink: #4a1b47;
+  --accent-soft: rgba(243, 165, 228, 0.18);
+  --accent-2: #ffd3f4;
+  --accent-2-soft: rgba(255, 211, 244, 0.16);
+
+  --cream-bg: #fff7f2;
+  --cream-panel: #fffaf7;
+  --cream-soft: #f6e9f1;
+  --cream-ink: #54244f;
+  --cream-muted: #76516c;
+  --cream-border: #925783;
+  --cream-accent: #6b3561;
+
+  --ok: #7ce8bd;
+  --ok-soft: rgba(124, 232, 189, 0.16);
+  --warn: #ffd28a;
+  --warn-soft: rgba(255, 210, 138, 0.17);
+  --danger: #ff8fa8;
+  --danger-soft: rgba(255, 143, 168, 0.18);
+
+  --grid-line: transparent;
+  --radius-panel: 22px;
+  --radius-control: 14px;
+}
+
+/* Fondo wallpaper + velo ciruela + widgets crema + detalles HSR de Odysseus */
+[data-theme="sekai-eter"] body {
+  font-family: var(--font-ui);
+  font-size: 14px;
+  background: #201823 url("/static/assets/sekai/wallpaper.jpg") center / cover fixed;
+}
+
+[data-theme="sekai-eter"] body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  background: rgba(24, 16, 28, 0.66);
+  pointer-events: none;
+  z-index: -1;
+}
+
+[data-theme="sekai-eter"] .rail {
+  background: rgba(31, 23, 35, 0.94);
+  border: 1px solid #77516f;
+  border-radius: 24px;
+  margin: 12px 0 12px 12px;
+  height: calc(100vh - 24px);
+  top: 12px;
+  box-shadow: 0 12px 32px rgba(16, 11, 24, 0.28);
+}
+
+[data-theme="sekai-eter"] .brand-mark {
+  background: transparent;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+}
+
+[data-theme="sekai-eter"] .brand-title {
+  font-weight: 900;
+  font-size: 21px;
+  letter-spacing: -0.03em;
+  color: #ffdcf4;
+}
+
+[data-theme="sekai-eter"] .nav-btn {
+  border-radius: 14px;
+  color: #f1dfed;
+  font-weight: 550;
+}
+
+[data-theme="sekai-eter"] .nav-btn:hover {
+  background: #493047;
+  border-color: #9c6c90;
+  color: #fff2fc;
+}
+
+[data-theme="sekai-eter"] .nav-btn.is-active {
+  background: #edbce1;
+  border-color: #f8d9ef;
+  color: #51234c;
+  font-weight: 750;
+}
+
+[data-theme="sekai-eter"] .nav-btn.is-active .icon {
+  color: #51234c;
+}
+
+[data-theme="sekai-eter"] .topbar {
+  background: rgba(48, 32, 56, 0.92);
+  border: 1px solid #a16b91;
+  border-radius: 20px;
+  margin: 12px 24px 0;
+  top: 12px;
+  box-shadow: 0 8px 24px rgba(16, 11, 24, 0.24);
+}
+
+[data-theme="sekai-eter"] .page-heading {
+  color: #ffd7f2;
+  font-weight: 850;
+  letter-spacing: -0.025em;
+}
+
+[data-theme="sekai-eter"] .slot-card {
+  background: rgba(37, 30, 43, 0.94);
+  border: 1px solid #8d658b;
+  border-radius: 10px 24px 24px 24px;
+  box-shadow: 0 10px 28px rgba(16, 11, 24, 0.24);
+}
+
+/* Tarjeta líder UNIT-01 con la firma morada + órbita HSR de tu Odysseus */
+[data-theme="sekai-eter"] .slot-card[data-slot="1"] {
+  background: rgba(77, 36, 123, 0.92);
+  border: 2px solid #c291dd;
+  border-radius: 28px 34px 20px 28px;
+  box-shadow: inset 0 0 0 3px #6d4195, 0 12px 32px rgba(16, 11, 24, 0.34);
+}
+
+[data-theme="sekai-eter"] .slot-card[data-slot="1"]::after {
+  content: "";
+  position: absolute;
+  bottom: 6px;
+  right: 12px;
+  width: 112px;
+  height: 40px;
+  background: url("/static/assets/sekai/bubble-orbit.svg") no-repeat center / contain;
+  pointer-events: none;
+  opacity: 0.72;
+}
+
+[data-theme="sekai-eter"] .slot-card[data-slot="1"] .slot-role,
+[data-theme="sekai-eter"] .slot-card[data-slot="1"] .field-label {
+  color: #edd2f4;
+}
+
+/* Superficie CREMA con tinta ciruela para compositores y panel de ruta (igual que Odysseus) */
+[data-theme="sekai-eter"] .cream-panel {
+  background: var(--cream-bg);
+  color: var(--cream-ink);
+  border: 2px solid var(--cream-border);
+  border-radius: 26px 26px 18px 26px;
+  box-shadow: 0 12px 34px rgba(19, 10, 25, 0.32), 0 0 0 4px rgba(216, 153, 194, 0.2);
+}
+
+[data-theme="sekai-eter"] .cream-panel .panel-title,
+[data-theme="sekai-eter"] .cream-panel strong {
+  color: #5f2759;
+  font-weight: 850;
+  letter-spacing: -0.025em;
+}
+
+[data-theme="sekai-eter"] .cream-panel .field-label {
+  color: var(--cream-muted);
+  font-weight: 600;
+}
+
+[data-theme="sekai-eter"] .cream-panel .field-input,
+[data-theme="sekai-eter"] .cream-panel .field-select,
+[data-theme="sekai-eter"] .cream-panel .field-textarea {
+  background: #fffdfb;
+  color: var(--cream-ink);
+  border: 1px solid #a27599;
+  border-radius: 13px;
+}
+
+[data-theme="sekai-eter"] .cream-panel .field-input::placeholder,
+[data-theme="sekai-eter"] .cream-panel .field-textarea::placeholder {
+  color: #80647b;
+}
+
+[data-theme="sekai-eter"] .cream-panel .toggle-row {
+  background: var(--cream-soft);
+  border-color: #c496b8;
+  color: var(--cream-ink);
+}
+
+[data-theme="sekai-eter"] .cream-panel .mode-switch {
+  background: #f2deeb;
+  border-color: #bf91b2;
+  border-radius: 14px;
+}
+
+[data-theme="sekai-eter"] .cream-panel .mode-btn {
+  color: #704264;
+  border-radius: 10px;
+}
+
+[data-theme="sekai-eter"] .cream-panel .mode-btn.is-active {
+  background: #6b3561;
+  color: #fff5fb;
+}
+
+[data-theme="sekai-eter"] .cream-panel .slot-chip {
+  background: #fffaf7;
+  border-color: #b183a4;
+  color: #66315f;
+}
+
+[data-theme="sekai-eter"] .cream-panel .slot-chip.is-selected {
+  background: #edbce1;
+  border-color: #783b70;
+  color: #51234c;
+}
+
+[data-theme="sekai-eter"] .cream-panel .btn {
+  background: #fffafa;
+  color: #66315f;
+  border-color: #a7729c;
+  border-radius: 14px;
+}
+
+[data-theme="sekai-eter"] .cream-panel .btn:hover {
+  background: #f6d7ec;
+}
+
+[data-theme="sekai-eter"] .cream-panel .btn-primary {
+  background: #6b3561;
+  color: #fff5fb;
+  border-color: #6b3561;
+  border-radius: 16px 16px 9px 16px;
+}
+
+[data-theme="sekai-eter"] .cream-panel .btn-primary:hover {
+  background: #854676;
+}
+
+[data-theme="sekai-eter"] .slot-console,
+[data-theme="sekai-eter"] .diff-viewer,
+[data-theme="sekai-eter"] .code-block {
+  font-family: var(--font-mono);
+  background: #211926;
+  border-color: #75516e;
+  border-radius: 14px;
+}
+
+[data-theme="sekai-eter"] .btn-primary {
+  background: #f1a6df;
+  color: #4c1e48;
+  border-color: #f7c4ef;
+  border-radius: 15px 15px 8px 15px;
+}
+
+[data-theme="sekai-eter"] ::selection {
+  background: #e69bd8;
+  color: #351235;
+}
+
+/* 2. SekaiPop × ZZZ */
+[data-theme="sekaipop-zzz"] {
+  --theme-label: "SekaiPop × ZZZ";
+  --font-ui: "JetBrainsMono Nerd Font", "JetBrains Mono", monospace;
+  --font-display: "Chakra Petch", "JetBrainsMono Nerd Font", sans-serif;
+  --font-mono: "JetBrainsMono Nerd Font", "JetBrains Mono", monospace;
+
+  --bg-canvas: #0f0e14;
+  --bg-surface: #17151f;
+  --bg-elevated: #201d2b;
+  --bg-inset: #121019;
+  --bg-hover: #282436;
+
+  --text-primary: #f6f2fa;
+  --text-secondary: #b9b1c9;
+  --text-muted: #847b96;
+
+  --border-hairline: rgba(246, 242, 250, 0.09);
+  --border-strong: rgba(246, 242, 250, 0.18);
+
+  --accent: #ff5d8f;
+  --accent-ink: #140810;
+  --accent-soft: rgba(255, 93, 143, 0.14);
+  --accent-2: #f5c451;
+  --accent-2-soft: rgba(245, 196, 81, 0.14);
+
+  --ok: #4de3a6;
+  --ok-soft: rgba(77, 227, 166, 0.14);
+  --warn: #f5c451;
+  --warn-soft: rgba(245, 196, 81, 0.15);
+  --danger: #ff6b6b;
+  --danger-soft: rgba(255, 107, 107, 0.15);
+
+  --grid-line: rgba(255, 255, 255, 0.025);
+  --radius-panel: 12px;
+  --radius-control: 8px;
+}
+
+/* 3. Astral Express · HSR */
+[data-theme="astral-hsr"] {
+  --theme-label: "Astral Express · HSR";
+  --font-ui: "Sekai Sans", "JetBrainsMono Nerd Font", sans-serif;
+  --font-display: "Chakra Petch", "Sekai Sans", sans-serif;
+  --font-mono: "JetBrainsMono Nerd Font", "JetBrains Mono", monospace;
+
+  --bg-canvas: #0b1020;
+  --bg-surface: #121930;
+  --bg-elevated: #1a2342;
+  --bg-inset: #0d1326;
+  --bg-hover: #222d52;
+
+  --text-primary: #f4f1e8;
+  --text-secondary: #b7c0d9;
+  --text-muted: #7c89ad;
+
+  --border-hairline: rgba(232, 206, 145, 0.13);
+  --border-strong: rgba(232, 206, 145, 0.28);
+
+  --accent: #e8ce91;
+  --accent-ink: #121521;
+  --accent-soft: rgba(232, 206, 145, 0.15);
+  --accent-2: #72b6ff;
+  --accent-2-soft: rgba(114, 182, 255, 0.15);
+
+  --ok: #5be0b3;
+  --ok-soft: rgba(91, 224, 179, 0.14);
+  --warn: #f0b85b;
+  --warn-soft: rgba(240, 184, 91, 0.15);
+  --danger: #ff7474;
+  --danger-soft: rgba(255, 116, 116, 0.15);
+
+  --grid-line: rgba(232, 206, 145, 0.03);
+  --radius-panel: 14px;
+  --radius-control: 8px;
+}
+
+/* 4. New Eridu · ZZZ */
+[data-theme="new-eridu"] {
+  --theme-label: "New Eridu · ZZZ";
+  --font-ui: "JetBrainsMono Nerd Font", "JetBrains Mono", monospace;
+  --font-display: "Chakra Petch", "JetBrainsMono Nerd Font", sans-serif;
+  --font-mono: "JetBrainsMono Nerd Font", "JetBrains Mono", monospace;
+
+  --bg-canvas: #101113;
+  --bg-surface: #181a1e;
+  --bg-elevated: #22252b;
+  --bg-inset: #131417;
+  --bg-hover: #2b2f37;
+
+  --text-primary: #f5f5f2;
+  --text-secondary: #b6b8bf;
+  --text-muted: #7d818b;
+
+  --border-hairline: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 224, 51, 0.36);
+
+  --accent: #ffe033;
+  --accent-ink: #111214;
+  --accent-soft: rgba(255, 224, 51, 0.15);
+  --accent-2: #ff4f42;
+  --accent-2-soft: rgba(255, 79, 66, 0.15);
+
+  --ok: #57e389;
+  --ok-soft: rgba(87, 227, 137, 0.15);
+  --warn: #ffe033;
+  --warn-soft: rgba(255, 224, 51, 0.15);
+  --danger: #ff4f42;
+  --danger-soft: rgba(255, 79, 66, 0.16);
+
+  --grid-line: rgba(255, 224, 51, 0.025);
+  --radius-panel: 6px;
+  --radius-control: 5px;
+}
+
+/* Geometría táctica ZZZ (Inter-Knot): esquinas cortadas y alto contraste */
+[data-theme="new-eridu"] .slot-card,
+[data-theme="new-eridu"] .focus-pane,
+[data-theme="new-eridu"] .panel-box {
+  border-radius: 4px;
+  clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%);
+}
+
+[data-theme="new-eridu"] .btn-primary {
+  clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 0 100%);
+  border-radius: 3px;
+}
+
+/* Geometría refinada Astral Express (HSR): filetes dorados sutiles */
+[data-theme="astral-hsr"] .slot-card,
+[data-theme="astral-hsr"] .focus-pane,
+[data-theme="astral-hsr"] .panel-box {
+  box-shadow: inset 0 1px 0 rgba(232, 206, 145, 0.16), 0 10px 26px rgba(4, 8, 18, 0.34);
+}
+
+/* 5. .eter Wallpaper Sync */
+[data-theme="eter-sync"] {
+  --theme-label: ".eter Wallpaper Sync";
+  --font-ui: "Sekai Sans", "JetBrainsMono Nerd Font", sans-serif;
+  --font-display: "Sekai Sans", "Chakra Petch", sans-serif;
+  --font-mono: "JetBrainsMono Nerd Font", "JetBrains Mono", monospace;
+
+  --bg-canvas: #0e0d14;
+  --bg-surface: #16141f;
+  --bg-elevated: #1f1c2b;
+  --bg-inset: #110f18;
+  --bg-hover: #292538;
+
+  --text-primary: #f5f3fa;
+  --text-secondary: #bab4cc;
+  --text-muted: #827b96;
+
+  --border-hairline: rgba(200, 182, 255, 0.12);
+  --border-strong: rgba(200, 182, 255, 0.28);
+
+  --accent: var(--eter-c1, #c08cf2);
+  --accent-ink: #120e1a;
+  --accent-soft: rgba(192, 140, 242, 0.16);
+  --accent-2: var(--eter-c3, #ff75ac);
+  --accent-2-soft: rgba(255, 117, 172, 0.16);
+
+  --ok: #57e3a4;
+  --ok-soft: rgba(87, 227, 164, 0.14);
+  --warn: #f5c451;
+  --warn-soft: rgba(245, 196, 81, 0.15);
+  --danger: #ff6b7a;
+  --danger-soft: rgba(255, 107, 122, 0.15);
+
+  --grid-line: rgba(200, 182, 255, 0.025);
+  --radius-panel: 16px;
+  --radius-control: 10px;
+}
