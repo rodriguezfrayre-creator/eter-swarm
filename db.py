@@ -1,4 +1,4 @@
-"""SQLite persistence layer for .eter Swarm (runs, token totals, Kanban, and Pipelines)."""
+"""SQLite persistence layer for .eter Swarm (Projects, Runs, Kanban DAG, and Pipelines)."""
 from __future__ import annotations
 
 import json
@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 DB_PATH = Path.home() / ".config" / "eter-swarm" / "swarm.db"
+DEFAULT_PROJECT_ID = "eter-swarm"
 
 
 def _conn(db_path: Path | None = None) -> sqlite3.Connection:
@@ -18,12 +19,21 @@ def _conn(db_path: Path | None = None) -> sqlite3.Connection:
     return con
 
 
-def init_db(db_path: Path | None = None) -> None:
+def init_db(db_path: Path | None = None, default_cwd: str | None = None) -> None:
     with _conn(db_path) as con:
         con.executescript(
             """
+            CREATE TABLE IF NOT EXISTS projects (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                cwd TEXT NOT NULL,
+                quality_gates_json TEXT DEFAULT '[]',
+                inject_context INTEGER NOT NULL DEFAULT 1,
+                created_at REAL NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS runs (
                 run_id TEXT PRIMARY KEY,
+                project_id TEXT DEFAULT 'eter-swarm',
                 mission_id TEXT,
                 slot_id INTEGER NOT NULL,
                 thread_id TEXT,
@@ -46,10 +56,12 @@ def init_db(db_path: Path | None = None) -> None:
             );
             CREATE TABLE IF NOT EXISTS kanban_tasks (
                 id TEXT PRIMARY KEY,
+                project_id TEXT DEFAULT 'eter-swarm',
                 title TEXT NOT NULL,
                 prompt TEXT NOT NULL,
                 column_name TEXT NOT NULL DEFAULT 'backlog',
                 slot_id INTEGER NOT NULL DEFAULT 1,
+                depends_on TEXT DEFAULT '',
                 cwd TEXT NOT NULL,
                 use_worktree INTEGER NOT NULL DEFAULT 1,
                 run_id TEXT,
@@ -58,6 +70,7 @@ def init_db(db_path: Path | None = None) -> None:
             );
             CREATE TABLE IF NOT EXISTS pipelines (
                 id TEXT PRIMARY KEY,
+                project_id TEXT DEFAULT 'eter-swarm',
                 title TEXT NOT NULL,
                 goal TEXT NOT NULL,
                 cwd TEXT NOT NULL,
@@ -75,27 +88,101 @@ def init_db(db_path: Path | None = None) -> None:
             );
             """
         )
-        # Safe forward migration for existing swarm.db
-        cols = {r["name"] for r in con.execute("PRAGMA table_info(runs)").fetchall()}
-        if "base_sha" not in cols:
-            con.execute("ALTER TABLE runs ADD COLUMN base_sha TEXT")
-        if "quality_gates_json" not in cols:
-            con.execute("ALTER TABLE runs ADD COLUMN quality_gates_json TEXT")
+        # Safe forward migrations
+        for tbl, col, ddl in (
+            ("runs", "base_sha", "ALTER TABLE runs ADD COLUMN base_sha TEXT"),
+            ("runs", "quality_gates_json", "ALTER TABLE runs ADD COLUMN quality_gates_json TEXT"),
+            ("runs", "project_id", "ALTER TABLE runs ADD COLUMN project_id TEXT DEFAULT 'eter-swarm'"),
+            ("kanban_tasks", "project_id", "ALTER TABLE kanban_tasks ADD COLUMN project_id TEXT DEFAULT 'eter-swarm'"),
+            ("kanban_tasks", "depends_on", "ALTER TABLE kanban_tasks ADD COLUMN depends_on TEXT DEFAULT ''"),
+            ("pipelines", "project_id", "ALTER TABLE pipelines ADD COLUMN project_id TEXT DEFAULT 'eter-swarm'"),
+        ):
+            cols = {r["name"] for r in con.execute(f"PRAGMA table_info({tbl})").fetchall()}
+            if col not in cols:
+                con.execute(ddl)
+
+        # Ensure default project exists
+        cnt = con.execute("SELECT COUNT(*) FROM projects").fetchone()[0]
+        if cnt == 0:
+            con.execute(
+                """
+                INSERT INTO projects (id, name, cwd, quality_gates_json, inject_context, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    DEFAULT_PROJECT_ID,
+                    ".eter Swarm",
+                    default_cwd or "/home/eter/.gemini/antigravity/scratch/eter-swarm",
+                    json.dumps(["python3 -m py_compile server.py db.py", ".venv/bin/pytest -q"]),
+                    1,
+                    time.time(),
+                ),
+            )
+
+
+def _decode_project(row: sqlite3.Row) -> dict[str, Any]:
+    d = dict(row)
+    try:
+        d["quality_gates"] = json.loads(d.get("quality_gates_json") or "[]")
+    except ValueError:
+        d["quality_gates"] = []
+    d["inject_context"] = bool(d.get("inject_context", 1))
+    return d
+
+
+def list_projects(db_path: Path | None = None) -> list[dict[str, Any]]:
+    with _conn(db_path) as con:
+        rows = con.execute("SELECT * FROM projects ORDER BY created_at ASC").fetchall()
+    return [_decode_project(r) for r in rows]
+
+
+def get_project(project_id: str, db_path: Path | None = None) -> dict[str, Any] | None:
+    with _conn(db_path) as con:
+        row = con.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
+    return _decode_project(row) if row else None
+
+
+def upsert_project(proj: dict[str, Any], db_path: Path | None = None) -> dict[str, Any]:
+    rec = {
+        "id": proj["id"],
+        "name": proj["name"],
+        "cwd": proj["cwd"],
+        "quality_gates_json": json.dumps(proj.get("quality_gates") or [], ensure_ascii=False),
+        "inject_context": 1 if proj.get("inject_context", True) else 0,
+        "created_at": proj.get("created_at", time.time()),
+    }
+    with _conn(db_path) as con:
+        con.execute(
+            """
+            INSERT OR REPLACE INTO projects (id, name, cwd, quality_gates_json, inject_context, created_at)
+            VALUES (:id, :name, :cwd, :quality_gates_json, :inject_context, :created_at)
+            """,
+            rec,
+        )
+    return get_project(rec["id"], db_path) or proj
+
+
+def delete_project(project_id: str, db_path: Path | None = None) -> None:
+    if project_id == DEFAULT_PROJECT_ID:
+        return
+    with _conn(db_path) as con:
+        con.execute("DELETE FROM projects WHERE id = ?", (project_id,))
 
 
 def save_run(rec: dict[str, Any], db_path: Path | None = None) -> None:
+    rec.setdefault("project_id", DEFAULT_PROJECT_ID)
     rec.setdefault("base_sha", None)
     rec.setdefault("quality_gates_json", None)
     with _conn(db_path) as con:
         con.execute(
             """
             INSERT OR REPLACE INTO runs (
-                run_id, mission_id, slot_id, thread_id, model, effort, routing_reason,
+                run_id, project_id, mission_id, slot_id, thread_id, model, effort, routing_reason,
                 status, exit_code, input_tokens, output_tokens, cwd,
                 worktree_path, worktree_branch, base_sha, quality_gates_json,
                 prompt, last_message, started_at, finished_at
             ) VALUES (
-                :run_id, :mission_id, :slot_id, :thread_id, :model, :effort, :routing_reason,
+                :run_id, :project_id, :mission_id, :slot_id, :thread_id, :model, :effort, :routing_reason,
                 :status, :exit_code, :input_tokens, :output_tokens, :cwd,
                 :worktree_path, :worktree_branch, :base_sha, :quality_gates_json,
                 :prompt, :last_message, :started_at, :finished_at
@@ -143,29 +230,43 @@ def get_latest_runs_by_slot(db_path: Path | None = None) -> dict[int, dict[str, 
     return out
 
 
-def get_recent_runs(limit: int = 30, db_path: Path | None = None) -> list[dict[str, Any]]:
+def get_recent_runs(limit: int = 30, project_id: str | None = None, db_path: Path | None = None) -> list[dict[str, Any]]:
     with _conn(db_path) as con:
-        rows = con.execute("SELECT * FROM runs ORDER BY started_at DESC LIMIT ?", (limit,)).fetchall()
+        if project_id:
+            rows = con.execute(
+                "SELECT * FROM runs WHERE project_id = ? ORDER BY started_at DESC LIMIT ?", (project_id, limit)
+            ).fetchall()
+        else:
+            rows = con.execute("SELECT * FROM runs ORDER BY started_at DESC LIMIT ?", (limit,)).fetchall()
     return [dict(r) for r in rows]
 
 
-def list_kanban(db_path: Path | None = None) -> list[dict[str, Any]]:
+def list_kanban(project_id: str | None = None, db_path: Path | None = None) -> list[dict[str, Any]]:
     with _conn(db_path) as con:
-        rows = con.execute("SELECT * FROM kanban_tasks ORDER BY created_at DESC").fetchall()
+        if project_id:
+            rows = con.execute(
+                "SELECT * FROM kanban_tasks WHERE project_id = ? ORDER BY created_at ASC", (project_id,)
+            ).fetchall()
+        else:
+            rows = con.execute("SELECT * FROM kanban_tasks ORDER BY created_at ASC").fetchall()
     return [dict(r) for r in rows]
 
 
 def upsert_kanban(task: dict[str, Any], db_path: Path | None = None) -> dict[str, Any]:
     now = time.time()
+    task.setdefault("project_id", DEFAULT_PROJECT_ID)
+    task.setdefault("depends_on", "")
     task.setdefault("created_at", now)
     task["updated_at"] = now
     with _conn(db_path) as con:
         con.execute(
             """
             INSERT OR REPLACE INTO kanban_tasks (
-                id, title, prompt, column_name, slot_id, cwd, use_worktree, run_id, created_at, updated_at
+                id, project_id, title, prompt, column_name, slot_id, depends_on,
+                cwd, use_worktree, run_id, created_at, updated_at
             ) VALUES (
-                :id, :title, :prompt, :column_name, :slot_id, :cwd, :use_worktree, :run_id, :created_at, :updated_at
+                :id, :project_id, :title, :prompt, :column_name, :slot_id, :depends_on,
+                :cwd, :use_worktree, :run_id, :created_at, :updated_at
             )
             """,
             task,
@@ -190,9 +291,24 @@ def delete_kanban(task_id: str, db_path: Path | None = None) -> None:
         con.execute("DELETE FROM kanban_tasks WHERE id = ?", (task_id,))
 
 
+def get_unblocked_backlog(project_id: str, db_path: Path | None = None) -> list[dict[str, Any]]:
+    """Return backlog tasks in project whose depends_on parent is empty or already 'done'."""
+    tasks = list_kanban(project_id, db_path)
+    by_id = {t["id"]: t for t in tasks}
+    ready: list[dict[str, Any]] = []
+    for t in tasks:
+        if t["column_name"] != "backlog":
+            continue
+        dep = (t.get("depends_on") or "").strip()
+        if not dep or (dep in by_id and by_id[dep]["column_name"] == "done"):
+            ready.append(t)
+    return ready
+
+
 def save_pipeline(pipe: dict[str, Any], db_path: Path | None = None) -> None:
     rec = {
         "id": pipe["id"],
+        "project_id": pipe.get("project_id", DEFAULT_PROJECT_ID),
         "title": pipe["title"],
         "goal": pipe.get("goal", ""),
         "cwd": pipe.get("cwd", ""),
@@ -212,10 +328,10 @@ def save_pipeline(pipe: dict[str, Any], db_path: Path | None = None) -> None:
         con.execute(
             """
             INSERT OR REPLACE INTO pipelines (
-                id, title, goal, cwd, status, stage, qa_verdict, repair_rounds,
+                id, project_id, title, goal, cwd, status, stage, qa_verdict, repair_rounds,
                 planner_slot, builder_slot, qa_slot, quality_gates_json, summary, started_at, finished_at
             ) VALUES (
-                :id, :title, :goal, :cwd, :status, :stage, :qa_verdict, :repair_rounds,
+                :id, :project_id, :title, :goal, :cwd, :status, :stage, :qa_verdict, :repair_rounds,
                 :planner_slot, :builder_slot, :qa_slot, :quality_gates_json, :summary, :started_at, :finished_at
             )
             """,
@@ -223,9 +339,14 @@ def save_pipeline(pipe: dict[str, Any], db_path: Path | None = None) -> None:
         )
 
 
-def list_pipelines(limit: int = 15, db_path: Path | None = None) -> list[dict[str, Any]]:
+def list_pipelines(limit: int = 15, project_id: str | None = None, db_path: Path | None = None) -> list[dict[str, Any]]:
     with _conn(db_path) as con:
-        rows = con.execute("SELECT * FROM pipelines ORDER BY started_at DESC LIMIT ?", (limit,)).fetchall()
+        if project_id:
+            rows = con.execute(
+                "SELECT * FROM pipelines WHERE project_id = ? ORDER BY started_at DESC LIMIT ?", (project_id, limit)
+            ).fetchall()
+        else:
+            rows = con.execute("SELECT * FROM pipelines ORDER BY started_at DESC LIMIT ?", (limit,)).fetchall()
     out = []
     for r in rows:
         item = dict(r)

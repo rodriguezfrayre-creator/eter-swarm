@@ -136,3 +136,46 @@ def summarize_diff_and_commit(diff_text: str, model: str | None = None) -> dict[
         }
     except Exception as exc:
         return {"summary": f"No se pudo resumir en local ({exc})", "commit_message": "", "model": chosen}
+
+
+def stream_ollama_chat(model: str, prompt: str, system_prompt: str = "", cwd: str = "", num_ctx: int = 12288):
+    """Generator yielding (chunk_text, final_usage_dict_or_none) directly from Ollama /api/chat."""
+    sys_msg = system_prompt or (
+        "Eres UNIT-06 · Fairy Local, un agente técnico local rápido corriendo en Ollama (RTX 3050) "
+        "bajo el Supervisor Antigravity dentro de .eter Swarm. Responde en español, directo y preciso."
+    )
+    if cwd:
+        sys_msg += f"\nDirectorio actual del proyecto: {cwd}"
+    payload = {
+        "model": model,
+        "stream": True,
+        "keep_alive": "3m",
+        "options": {"num_ctx": num_ctx},
+        "messages": [
+            {"role": "system", "content": sys_msg},
+            {"role": "user", "content": prompt},
+        ],
+    }
+    req = urllib.request.Request(
+        f"{OLLAMA_URL}/api/chat",
+        data=json.dumps(payload).encode("utf-8"),
+        method="POST",
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=180.0) as resp:
+        for raw_line in resp:
+            line = raw_line.decode("utf-8", errors="replace").strip()
+            if not line:
+                continue
+            obj = json.loads(line)
+            msg = obj.get("message") or {}
+            piece = msg.get("content") or ""
+            if obj.get("done"):
+                usage = {
+                    "input_tokens": int(obj.get("prompt_eval_count") or 0),
+                    "output_tokens": int(obj.get("eval_count") or 0),
+                }
+                yield piece, usage
+                break
+            if piece:
+                yield piece, None

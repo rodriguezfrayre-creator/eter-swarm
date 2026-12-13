@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import time
 import uuid
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 import db
+import docs_ops
 import git_ops
 import ollama_ops
 
@@ -134,7 +136,8 @@ def ensure_dirs() -> None:
     for slot in DEFAULT_SLOTS:
         if slot["provider"] == "codex":
             (PROFILES_DIR / f"slot-{slot['id']}").mkdir(parents=True, exist_ok=True)
-    db.init_db()
+    db.init_db(default_cwd=str(APP_DIR))
+    docs_ops.ensure_global_context()
 
 
 def load_config() -> dict[str, Any]:
@@ -162,6 +165,9 @@ def load_config() -> dict[str, Any]:
                 if "quality_gates" not in data:
                     data["quality_gates"] = []
                     changed = True
+                if "active_project_id" not in data:
+                    data["active_project_id"] = db.DEFAULT_PROJECT_ID
+                    changed = True
                 if changed:
                     save_config(data)
                 return data
@@ -169,6 +175,7 @@ def load_config() -> dict[str, Any]:
             pass
     cfg = {
         "theme": "sekai-eter",
+        "active_project_id": db.DEFAULT_PROJECT_ID,
         "default_cwd": str(APP_DIR),
         "quality_gates": [],
         "slots": [dict(s) for s in DEFAULT_SLOTS],
@@ -594,7 +601,23 @@ class SwarmHub:
             self.runtimes[sid].auth = await loop.run_in_executor(None, check_slot_auth, scfg)
         await self.broadcast({"type": "state", "state": self.snapshot()})
 
+    def active_project(self) -> dict[str, Any]:
+        pid = self.config.get("active_project_id") or db.DEFAULT_PROJECT_ID
+        proj = db.get_project(pid)
+        if proj:
+            return proj
+        projs = db.list_projects()
+        if projs:
+            self.config["active_project_id"] = projs[0]["id"]
+            save_config(self.config)
+            return projs[0]
+        return db.upsert_project(
+            {"id": db.DEFAULT_PROJECT_ID, "name": ".eter Swarm", "cwd": str(APP_DIR), "quality_gates": [], "inject_context": True}
+        )
+
     def snapshot(self) -> dict[str, Any]:
+        proj = self.active_project()
+        pid = proj["id"]
         totals = db.get_slot_totals()
         slots_out = []
         for s in self.config["slots"]:
@@ -611,10 +634,13 @@ class SwarmHub:
             )
         return {
             "config": self.config,
+            "active_project": proj,
+            "projects": db.list_projects(),
+            "docs": docs_ops.read_all_docs(pid),
             "slots": slots_out,
-            "recent_runs": db.get_recent_runs(25),
-            "kanban": db.list_kanban(),
-            "pipelines": db.list_pipelines(15),
+            "recent_runs": db.get_recent_runs(25, project_id=pid),
+            "kanban": db.list_kanban(project_id=pid),
+            "pipelines": db.list_pipelines(15, project_id=pid),
             "game_mode": ollama_ops.is_game_mode_active(),
             "codex_bin": CODEX_BIN,
             "eter_theme": read_eter_theme(),
@@ -727,15 +753,24 @@ class SwarmHub:
             }
         ]
 
+        proj = self.active_project()
+        effective_prompt = prompt
+        if proj.get("inject_context") and len(prompt) > 45 and not resume_tid:
+            ctx = docs_ops.build_injected_context(proj["id"], proj["name"])
+            effective_prompt = f"{ctx}\n\n---\n[TAREA ASIGNADA]\n{prompt}"
+
         if kanban_id:
             db.update_kanban_fields(kanban_id, column_name="running", run_id=run_id, slot_id=slot_id)
 
         await self.broadcast({"type": "slot_update", "slot": rt.to_public()})
-        asyncio.create_task(
-            self._run_codex(
-                rt, scfg, prompt, eff_cwd, chosen_model, chosen_effort, chosen_sandbox, img_list, resume_tid, allow_failover
+        if scfg.get("provider") == "ollama":
+            asyncio.create_task(self._run_ollama(rt, scfg, effective_prompt, eff_cwd, chosen_model, proj["id"]))
+        else:
+            asyncio.create_task(
+                self._run_codex(
+                    rt, scfg, effective_prompt, eff_cwd, chosen_model, chosen_effort, chosen_sandbox, img_list, resume_tid, allow_failover, proj["id"]
+                )
             )
-        )
         return {
             "run_id": run_id,
             "slot_id": slot_id,
@@ -746,6 +781,108 @@ class SwarmHub:
             "cwd": str(eff_cwd),
             "worktree_branch": wt_branch,
         }
+
+    async def _run_ollama(
+        self,
+        rt: SlotRuntime,
+        scfg: dict[str, Any],
+        prompt: str,
+        eff_cwd: Path,
+        model: str,
+        project_id: str,
+    ) -> None:
+        loop = asyncio.get_running_loop()
+        q: asyncio.Queue[tuple[str, dict[str, int] | None] | None] = asyncio.Queue()
+
+        def worker() -> None:
+            try:
+                for piece, usage in ollama_ops.stream_ollama_chat(model=model, prompt=prompt, cwd=str(eff_cwd)):
+                    loop.call_soon_threadsafe(q.put_nowait, (piece, usage))
+            except Exception as exc:
+                loop.call_soon_threadsafe(q.put_nowait, (f"__ERR__:{exc}", None))
+            finally:
+                loop.call_soon_threadsafe(q.put_nowait, None)
+
+        fut = loop.run_in_executor(None, worker)
+        chunks: list[str] = []
+        buf = ""
+        try:
+            while True:
+                item = await q.get()
+                if item is None:
+                    break
+                piece, usage = item
+                if piece.startswith("__ERR__:"):
+                    rt.status = "error"
+                    rt.exit_code = 1
+                    ev = {"ts": time.time(), "kind": "stderr", "text": piece[8:]}
+                    rt.events.append(ev)
+                    await self.broadcast({"type": "slot_event", "slot_id": rt.slot_id, "event": ev})
+                    break
+                if piece:
+                    chunks.append(piece)
+                    buf += piece
+                    if "\n" in buf or len(buf) >= 120:
+                        ev = {"ts": time.time(), "kind": "assistant", "text": buf}
+                        rt.events.append(ev)
+                        await self.broadcast({"type": "slot_event", "slot_id": rt.slot_id, "event": ev})
+                        buf = ""
+                if usage:
+                    rt.usage = usage
+            await fut
+            if buf:
+                ev = {"ts": time.time(), "kind": "assistant", "text": buf}
+                rt.events.append(ev)
+                await self.broadcast({"type": "slot_event", "slot_id": rt.slot_id, "event": ev})
+            rt.last_message = "".join(chunks).strip()
+            if rt.status not in ("error", "stopped"):
+                rt.status = "done"
+                rt.exit_code = 0
+                ev = {
+                    "ts": time.time(),
+                    "kind": "system",
+                    "text": f"Ollama completado (in:{rt.usage.get('input_tokens', 0)} · out:{rt.usage.get('output_tokens', 0)} · $0)",
+                }
+                rt.events.append(ev)
+        except Exception as exc:
+            rt.status = "error"
+            rt.exit_code = 1
+            rt.events.append({"ts": time.time(), "kind": "stderr", "text": f"Excepción Ollama: {exc}"})
+        finally:
+            rt.process = None
+            rt.finished_at = time.time()
+            db.save_run(
+                {
+                    "run_id": rt.run_id,
+                    "project_id": project_id,
+                    "mission_id": rt.mission_id,
+                    "slot_id": rt.slot_id,
+                    "thread_id": None,
+                    "model": rt.active_model,
+                    "effort": rt.active_effort,
+                    "routing_reason": rt.routing_reason,
+                    "status": rt.status,
+                    "exit_code": rt.exit_code,
+                    "input_tokens": rt.usage.get("input_tokens", 0),
+                    "output_tokens": rt.usage.get("output_tokens", 0),
+                    "cwd": rt.cwd,
+                    "worktree_path": rt.worktree_path,
+                    "worktree_branch": rt.worktree_branch,
+                    "base_sha": rt.base_sha,
+                    "quality_gates_json": json.dumps(rt.quality_gates, ensure_ascii=False),
+                    "prompt": rt.prompt[:2000],
+                    "last_message": rt.last_message[:12000],
+                    "started_at": rt.started_at,
+                    "finished_at": rt.finished_at,
+                }
+            )
+            if rt.kanban_id:
+                db.update_kanban_fields(rt.kanban_id, column_name=("review" if rt.status == "done" else "backlog"))
+            if rt.status == "done":
+                send_desktop_notify(f"{scfg['code']} · Fairy Local terminó ($0)", (rt.last_message or "Listo")[:120])
+            if rt.done_event:
+                rt.done_event.set()
+            await self.broadcast({"type": "state", "state": self.snapshot()})
 
     async def _run_codex(
         self,
@@ -759,6 +896,7 @@ class SwarmHub:
         images: list[str],
         resume_tid: str | None,
         allow_failover: bool,
+        project_id: str = db.DEFAULT_PROJECT_ID,
     ) -> None:
         last_msg_file = RUNS_DIR / f"slot-{rt.slot_id}-{rt.run_id}-last.md"
         is_ollama = scfg.get("provider") == "ollama"
@@ -903,6 +1041,7 @@ class SwarmHub:
             db.save_run(
                 {
                     "run_id": rt.run_id,
+                    "project_id": project_id,
                     "mission_id": rt.mission_id,
                     "slot_id": rt.slot_id,
                     "thread_id": rt.thread_id,
@@ -967,10 +1106,12 @@ class SwarmHub:
         images: list[str],
         quality_gates: list[str] | None = None,
     ) -> dict[str, Any]:
+        proj = self.active_project()
         pid = uuid.uuid4().hex[:8]
-        gates_cmds = quality_gates if quality_gates is not None else list(self.config.get("quality_gates") or [])
+        gates_cmds = quality_gates if quality_gates is not None else list(proj.get("quality_gates") or self.config.get("quality_gates") or [])
         pipe: dict[str, Any] = {
             "id": pid,
+            "project_id": proj["id"],
             "title": title,
             "goal": goal,
             "cwd": cwd,
@@ -1188,7 +1329,15 @@ def read_eter_theme() -> dict[str, str]:
 
 
 hub = SwarmHub()
-app = FastAPI(title=".eter Swarm Mission Control — Phase 1 MVP Pro")
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    asyncio.create_task(hub.refresh_auth())
+    yield
+
+
+app = FastAPI(title=".eter Swarm Mission Control — Phase 2 Multi-Project", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
@@ -1244,6 +1393,7 @@ class KanbanCreateReq(BaseModel):
     title: str = Field(..., min_length=1)
     prompt: str = Field(..., min_length=1)
     slot_id: int = 1
+    depends_on: str = ""
     cwd: str | None = None
     use_worktree: bool = True
 
@@ -1251,8 +1401,28 @@ class KanbanCreateReq(BaseModel):
 class KanbanPatchReq(BaseModel):
     column_name: str | None = None
     slot_id: int | None = None
+    depends_on: str | None = None
     title: str | None = None
     prompt: str | None = None
+
+
+class ProjectCreateReq(BaseModel):
+    name: str = Field(..., min_length=1)
+    cwd: str = Field(..., min_length=1)
+    quality_gates: list[str] = Field(default_factory=list)
+    inject_context: bool = True
+
+
+class ProjectPatchReq(BaseModel):
+    name: str | None = None
+    cwd: str | None = None
+    quality_gates: list[str] | None = None
+    inject_context: bool | None = None
+
+
+class DocWriteReq(BaseModel):
+    doc_name: str = Field(..., min_length=1)
+    content: str
 
 
 class PipelineReq(BaseModel):
@@ -1272,14 +1442,101 @@ class SettingsReq(BaseModel):
     quality_gates: list[str] | None = None
 
 
-@app.on_event("startup")
-async def on_startup() -> None:
-    asyncio.create_task(hub.refresh_auth())
-
-
 @app.get("/")
 async def index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/api/projects")
+async def api_projects_list() -> dict[str, Any]:
+    return {"active": hub.active_project(), "projects": db.list_projects()}
+
+
+@app.post("/api/projects")
+async def api_projects_create(req: ProjectCreateReq) -> dict[str, Any]:
+    slug = re.sub(r"[^a-z0-9-]+", "-", req.name.strip().lower()).strip("-") or uuid.uuid4().hex[:6]
+    if db.get_project(slug):
+        slug = f"{slug}-{uuid.uuid4().hex[:4]}"
+    proj = db.upsert_project(
+        {
+            "id": slug,
+            "name": req.name.strip(),
+            "cwd": str(Path(req.cwd).expanduser()),
+            "quality_gates": [g.strip() for g in req.quality_gates if g.strip()],
+            "inject_context": req.inject_context,
+        }
+    )
+    hub.config["active_project_id"] = proj["id"]
+    hub.config["default_cwd"] = proj["cwd"]
+    hub.config["quality_gates"] = proj["quality_gates"]
+    save_config(hub.config)
+    docs_ops.project_docs_dir(proj["id"])
+    await hub.broadcast({"type": "state", "state": hub.snapshot()})
+    return proj
+
+
+@app.post("/api/projects/{project_id}/select")
+async def api_projects_select(project_id: str) -> dict[str, Any]:
+    proj = db.get_project(project_id)
+    if not proj:
+        raise HTTPException(status_code=404, detail="Proyecto no encontrado")
+    hub.config["active_project_id"] = proj["id"]
+    hub.config["default_cwd"] = proj["cwd"]
+    hub.config["quality_gates"] = proj["quality_gates"]
+    save_config(hub.config)
+    await hub.broadcast({"type": "state", "state": hub.snapshot()})
+    return {"ok": True, "active": proj}
+
+
+@app.patch("/api/projects/{project_id}")
+async def api_projects_patch(project_id: str, req: ProjectPatchReq) -> dict[str, Any]:
+    proj = db.get_project(project_id)
+    if not proj:
+        raise HTTPException(status_code=404, detail="Proyecto no encontrado")
+    if req.name is not None:
+        proj["name"] = req.name.strip()
+    if req.cwd is not None:
+        proj["cwd"] = str(Path(req.cwd).expanduser())
+    if req.quality_gates is not None:
+        proj["quality_gates"] = [g.strip() for g in req.quality_gates if g.strip()]
+    if req.inject_context is not None:
+        proj["inject_context"] = req.inject_context
+    updated = db.upsert_project(proj)
+    if hub.config.get("active_project_id") == project_id:
+        hub.config["default_cwd"] = updated["cwd"]
+        hub.config["quality_gates"] = updated["quality_gates"]
+        save_config(hub.config)
+    await hub.broadcast({"type": "state", "state": hub.snapshot()})
+    return updated
+
+
+@app.delete("/api/projects/{project_id}")
+async def api_projects_delete(project_id: str) -> dict[str, Any]:
+    if project_id == db.DEFAULT_PROJECT_ID:
+        raise HTTPException(status_code=400, detail="No se puede borrar el proyecto base")
+    db.delete_project(project_id)
+    if hub.config.get("active_project_id") == project_id:
+        hub.config["active_project_id"] = db.DEFAULT_PROJECT_ID
+        save_config(hub.config)
+    await hub.broadcast({"type": "state", "state": hub.snapshot()})
+    return {"ok": True}
+
+
+@app.get("/api/docs")
+async def api_docs_read() -> dict[str, Any]:
+    proj = hub.active_project()
+    return {"project_id": proj["id"], "inject_context": proj["inject_context"], "docs": docs_ops.read_all_docs(proj["id"])}
+
+
+@app.post("/api/docs")
+async def api_docs_write(req: DocWriteReq) -> dict[str, Any]:
+    proj = hub.active_project()
+    try:
+        res = docs_ops.write_doc(proj["id"], req.doc_name, req.content)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await hub.broadcast({"type": "state", "state": hub.snapshot()})
+    return res
 
 
 @app.get("/api/state")
@@ -1480,19 +1737,23 @@ async def api_pipeline(req: PipelineReq) -> dict[str, Any]:
 
 @app.get("/api/kanban")
 async def api_kanban_list() -> dict[str, Any]:
-    return {"tasks": db.list_kanban()}
+    proj = hub.active_project()
+    return {"tasks": db.list_kanban(project_id=proj["id"])}
 
 
 @app.post("/api/kanban")
 async def api_kanban_create(req: KanbanCreateReq) -> dict[str, Any]:
+    proj = hub.active_project()
     task = db.upsert_kanban(
         {
             "id": uuid.uuid4().hex[:8],
+            "project_id": proj["id"],
             "title": req.title.strip(),
             "prompt": req.prompt.strip(),
             "column_name": "backlog",
             "slot_id": req.slot_id,
-            "cwd": req.cwd or hub.config.get("default_cwd") or str(Path.home()),
+            "depends_on": (req.depends_on or "").strip(),
+            "cwd": req.cwd or proj["cwd"],
             "use_worktree": 1 if req.use_worktree else 0,
             "run_id": None,
         }
@@ -1511,12 +1772,52 @@ async def api_kanban_patch(task_id: str, req: KanbanPatchReq) -> dict[str, Any]:
     return task
 
 
+@app.post("/api/kanban/run-ready")
+async def api_kanban_run_ready() -> dict[str, Any]:
+    """Launch all unblocked DAG backlog tasks in parallel across available non-reserved slots."""
+    proj = hub.active_project()
+    ready = db.get_unblocked_backlog(proj["id"])
+    launched, skipped = [], []
+    for t in ready:
+        sid = int(t["slot_id"])
+        scfg = hub.get_slot_cfg(sid)
+        if scfg.get("reserved"):
+            alt = hub.find_failover_slot(sid)
+            if alt:
+                sid = alt
+            else:
+                skipped.append({"id": t["id"], "reason": f"Slot {sid} en reserva"})
+                continue
+        if hub.runtimes[sid].status == "running":
+            skipped.append({"id": t["id"], "reason": f"Slot {sid} ocupado"})
+            continue
+        try:
+            r = await hub.dispatch_slot(
+                slot_id=sid,
+                prompt=t["prompt"],
+                cwd=t["cwd"],
+                use_worktree=bool(t["use_worktree"]),
+                auto_route=True,
+                kanban_id=t["id"],
+            )
+            launched.append({"task_id": t["id"], **r})
+        except HTTPException as exc:
+            skipped.append({"id": t["id"], "reason": exc.detail})
+    await hub.broadcast({"type": "state", "state": hub.snapshot()})
+    return {"launched": launched, "skipped": skipped}
+
+
 @app.post("/api/kanban/{task_id}/launch")
 async def api_kanban_launch(task_id: str) -> dict[str, Any]:
     tasks = [t for t in db.list_kanban() if t["id"] == task_id]
     if not tasks:
         raise HTTPException(status_code=404, detail="Tarea no encontrada")
     t = tasks[0]
+    dep = (t.get("depends_on") or "").strip()
+    if dep:
+        parent = next((x for x in db.list_kanban(project_id=t["project_id"]) if x["id"] == dep), None)
+        if parent and parent["column_name"] != "done":
+            raise HTTPException(status_code=409, detail=f"Bloqueada por dependencia '{parent['title']}' (aún no aprobada)")
     res = await hub.dispatch_slot(
         slot_id=int(t["slot_id"]),
         prompt=t["prompt"],

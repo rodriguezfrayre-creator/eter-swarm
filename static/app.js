@@ -5,6 +5,7 @@
     view: "squad",
     focusSlotId: 1,
     focusTab: "stream", // stream | final
+    activeDoc: "CONTEXTO_ETER.md",
     missionMode: "broadcast",
     selectedSlots: new Set([1, 3, 4, 5]),
     missionImages: [], // { path, name, preview }
@@ -55,7 +56,11 @@
     kbTitle: document.getElementById("kbTitle"),
     kbSlot: document.getElementById("kbSlot"),
     kbWorktree: document.getElementById("kbWorktree"),
+    kbDepends: document.getElementById("kbDepends"),
     kbPrompt: document.getElementById("kbPrompt"),
+    projectSelect: document.getElementById("projectSelect"),
+    docEditor: document.getElementById("docEditor"),
+    injectContextToggle: document.getElementById("injectContextToggle"),
     compareGrid: document.getElementById("compareGrid"),
     focusSlotTabs: document.getElementById("focusSlotTabs"),
     focusSplitContainer: document.getElementById("focusSplitContainer"),
@@ -64,12 +69,13 @@
   };
 
   const HEADINGS = {
-    squad: "Escuadrón · 5 Cuentas",
+    squad: "Escuadrón · 6 Unidades",
     focus: "Foco Split · Agente & Workspace",
     mission: "Broadcast & Equipo",
-    kanban: "Kanban & Pipeline Automático",
+    kanban: "Kanban DAG & Pipeline",
+    docs: "Docs & Memoria Compartida",
     compare: "Comparador & Diffs en Vivo",
-    supervisor: "Control Supervisor & Historial SQLite",
+    supervisor: "Control Supervisor & MCP",
   };
 
   let toastTimer = null;
@@ -518,6 +524,14 @@
       { key: "done", label: "Aprobado" },
     ];
     const tasks = state.data.kanban || [];
+    const byId = Object.fromEntries(tasks.map((t) => [t.id, t]));
+    if (els.kbDepends) {
+      const prev = els.kbDepends.value;
+      els.kbDepends.innerHTML =
+        `<option value="">Sin dependencia (lista para arrancar)</option>` +
+        tasks.map((t) => `<option value="${escapeHtml(t.id)}">${escapeHtml(t.title)} (${escapeHtml(t.column_name)})</option>`).join("");
+      els.kbDepends.value = prev;
+    }
     els.kanbanBoard.innerHTML = cols
       .map((c) => {
         const items = tasks.filter((t) => t.column_name === c.key);
@@ -530,21 +544,24 @@
             ${
               items.length
                 ? items
-                    .map(
-                      (t) => `
+                    .map((t) => {
+                      const dep = t.depends_on ? byId[t.depends_on] : null;
+                      const blocked = dep && dep.column_name !== "done";
+                      return `
                         <article class="kanban-card">
                           <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
                             <h4 class="kanban-card-title">${escapeHtml(t.title)}</h4>
                             <span class="status-pill status-idle mono-num">S${t.slot_id}</span>
                           </div>
+                          ${dep ? `<span class="reserve-pill" style="width:fit-content;">${blocked ? "Bloqueada" : "Lista"} ← ${escapeHtml(dep.title)}</span>` : ""}
                           <p class="kanban-card-prompt">${escapeHtml(t.prompt)}</p>
                           <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                            ${c.key === "backlog" ? `<button class="btn btn-sm btn-primary" type="button" data-kb-launch="${t.id}">Lanzar</button>` : ""}
+                            ${c.key === "backlog" && !blocked ? `<button class="btn btn-sm btn-primary" type="button" data-kb-launch="${t.id}">Lanzar</button>` : ""}
                             ${c.key === "review" ? `<button class="btn btn-sm btn-primary" type="button" data-kb-approve="${t.id}">Aprobar</button>` : ""}
                             <button class="btn btn-sm btn-ghost" type="button" data-kb-del="${t.id}">Quitar</button>
                           </div>
-                        </article>`
-                    )
+                        </article>`;
+                    })
                     .join("")
                 : `<span style="font-size:11.5px;color:var(--text-muted);">Vacío</span>`
             }
@@ -979,9 +996,30 @@
     }
   }
 
+  function renderProjectsAndDocs() {
+    if (!state.data) return;
+    const proj = state.data.active_project;
+    const projs = state.data.projects || [];
+    if (els.projectSelect && projs.length) {
+      els.projectSelect.innerHTML = projs
+        .map((p) => `<option value="${escapeHtml(p.id)}" ${proj && p.id === proj.id ? "selected" : ""}>Proyecto: ${escapeHtml(p.name)}</option>`)
+        .join("");
+    }
+    if (proj && els.injectContextToggle) {
+      els.injectContextToggle.checked = Boolean(proj.inject_context);
+    }
+    if (els.docEditor && document.activeElement !== els.docEditor) {
+      els.docEditor.value = (state.data.docs || {})[state.activeDoc] || "";
+    }
+    document.querySelectorAll("#docTabs [data-doc]").forEach((b) => {
+      b.classList.toggle("is-selected", b.dataset.doc === state.activeDoc);
+    });
+  }
+
   function renderAll() {
     if (!state.data) return;
     applyTheme(state.data.config?.theme, state.data.eter_theme);
+    renderProjectsAndDocs();
     renderTelemetry();
     renderMiniRoster();
     renderSquad();
@@ -1160,13 +1198,78 @@
         title,
         prompt,
         slot_id: Number(els.kbSlot.value),
-        cwd: els.pipeCwd.value.trim() || state.data?.config?.default_cwd,
+        depends_on: els.kbDepends ? els.kbDepends.value : "",
+        cwd: els.pipeCwd.value.trim() || state.data?.active_project?.cwd || state.data?.config?.default_cwd,
         use_worktree: els.kbWorktree.value === "1",
       }),
     });
     els.kbTitle.value = "";
     els.kbPrompt.value = "";
     showToast("Tarjeta añadida a la cola");
+  });
+
+  document.getElementById("runDagBtn").addEventListener("click", async () => {
+    const r = await api("/api/kanban/run-ready", { method: "POST" });
+    showToast(`DAG: ${r.launched.length} lanzada(s), ${r.skipped.length} omitida(s)`);
+  });
+
+  els.projectSelect.addEventListener("change", async () => {
+    const pid = els.projectSelect.value;
+    const r = await api(`/api/projects/${pid}/select`, { method: "POST" });
+    els.defaultCwdInput.value = r.active.cwd;
+    els.missionCwd.value = r.active.cwd;
+    els.pipeCwd.value = r.active.cwd;
+    els.qualityGatesInput.value = (r.active.quality_gates || []).join(" ; ");
+    showToast(`Proyecto activo: ${r.active.name}`);
+  });
+
+  document.getElementById("newProjectBtn").addEventListener("click", async () => {
+    const name = window.prompt("Nombre del nuevo proyecto:");
+    if (!name || !name.trim()) return;
+    const cwd = window.prompt("Ruta del repositorio/carpeta:", state.data?.active_project?.cwd || "/home/eter");
+    if (!cwd || !cwd.trim()) return;
+    try {
+      const p = await api("/api/projects", {
+        method: "POST",
+        body: JSON.stringify({ name: name.trim(), cwd: cwd.trim() }),
+      });
+      els.defaultCwdInput.value = p.cwd;
+      els.missionCwd.value = p.cwd;
+      els.pipeCwd.value = p.cwd;
+      showToast(`Proyecto creado: ${p.name}`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  document.querySelectorAll("#docTabs [data-doc]").forEach((b) => {
+    b.addEventListener("click", () => {
+      state.activeDoc = b.dataset.doc;
+      els.docEditor.value = (state.data?.docs || {})[state.activeDoc] || "";
+      document.querySelectorAll("#docTabs [data-doc]").forEach((x) => x.classList.toggle("is-selected", x === b));
+    });
+  });
+
+  document.getElementById("saveDocBtn").addEventListener("click", async () => {
+    try {
+      await api("/api/docs", {
+        method: "POST",
+        body: JSON.stringify({ doc_name: state.activeDoc, content: els.docEditor.value }),
+      });
+      showToast(`${state.activeDoc} guardado`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  els.injectContextToggle.addEventListener("change", async () => {
+    const pid = state.data?.active_project?.id;
+    if (!pid) return;
+    await api(`/api/projects/${pid}`, {
+      method: "PATCH",
+      body: JSON.stringify({ inject_context: els.injectContextToggle.checked }),
+    });
+    showToast(els.injectContextToggle.checked ? "Memoria inyectada a las 6 unidades" : "Inyección de memoria pausada");
   });
 
   document.getElementById("launchPipeBtn").addEventListener("click", async () => {
