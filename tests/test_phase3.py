@@ -1,4 +1,4 @@
-"""Phase 3 tests: Odysseus Studio Chat persistence, App Preview local lifecycle, and Theme Studio."""
+"""Phase 3 tests: Studio Chat persistence, App Preview local lifecycle, and Theme Studio."""
 from __future__ import annotations
 
 import time

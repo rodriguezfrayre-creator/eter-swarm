@@ -7,8 +7,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/themes.css?v=4.0">
-  <link rel="stylesheet" href="/static/styles.css?v=4.0">
+  <link rel="stylesheet" href="/static/themes.css?v=4.1">
+  <link rel="stylesheet" href="/static/styles.css?v=4.1">
 </head>
 <body>
   <div class="app-shell">
@@ -16,7 +16,7 @@
     <aside class="rail" aria-label="Navegación principal">
       <div class="brand-block">
         <div class="brand-mark" aria-hidden="true">
-          <img src="/static/assets/sekai/eter-orbit.svg" alt="" width="32" height="32" class="brand-logo-img">
+          <svg class="brand-logo-svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5"/></svg>
         </div>
         <div class="brand-copy">
           <h1 id="brandTitle" class="brand-title">.eter Swarm</h1>
@@ -56,7 +56,7 @@
         <label class="field">
           <span class="field-label">Tema</span>
           <select id="themeSelect" class="theme-select" aria-label="Seleccionar tema visual">
-            <option value="sekai-eter">Sekai de Eter · Odysseus</option>
+            <option value="sekai-eter">Sekai de Eter</option>
             <option value="sekaipop-zzz">SekaiPop × ZZZ</option>
             <option value="astral-hsr">Astral Express · HSR</option>
             <option value="new-eridu">New Eridu · ZZZ</option>
@@ -611,6 +611,6 @@ eter-swarm stop --all                                # Detener todas las unidade
   </div>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script src="/static/app.js?v=4.0"></script>
+  <script src="/static/app.js?v=4.1"></script>
 </body>
 </html>

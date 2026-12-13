@@ -1,7 +1,6 @@
 /* ==========================================================================
    .eter Swarm — Theme Engine (Extensible CSS Variable Architecture)
-   Themes: sekai-eter (Odysseus default), sekaipop-zzz, astral-hsr,
-           new-eridu, eter-sync
+   Themes: sekai-eter, sekaipop-zzz, astral-hsr, new-eridu, eter-sync
    ========================================================================== */
 
 @font-face {
@@ -11,10 +10,10 @@
   font-display: swap;
 }
 
-/* 1. Tema Sekai de Eter (estilo exacto de tu Odysseus: ciruela + rosa + crema) */
+/* 1. Tema Sekai de Eter (ciruela neutro + acento rosa + papel crema) */
 :root,
 [data-theme="sekai-eter"] {
-  --theme-label: "Sekai de Eter · Odysseus";
+  --theme-label: "Sekai de Eter";
   --font-ui: "Sekai Sans", "JetBrainsMono Nerd Font", sans-serif;
   --font-display: "Sekai Sans", "Chakra Petch", sans-serif;
   --font-mono: "JetBrainsMono Nerd Font", "JetBrains Mono", monospace;
@@ -58,7 +57,7 @@
   --radius-control: 9px;
 }
 
-/* Fondo wallpaper + velo ciruela calmado + widgets crema de Odysseus */
+/* Fondo wallpaper con velo oscuro calmado */
 [data-theme="sekai-eter"] body {
   font-family: var(--font-ui);
   font-size: 13.5px;
@@ -69,86 +68,61 @@
   content: "";
   position: fixed;
   inset: 0;
-  background: rgba(20, 14, 24, var(--scrim-opacity, 0.74));
+  background: rgba(18, 13, 22, var(--scrim-opacity, 0.78));
   pointer-events: none;
   z-index: -1;
 }
 
-/* Burbujas de usuario HSR de Odysseus en Chat Estudio */
+/* Burbuja de usuario en Chat Estudio (sobria, sin adornos flotantes) */
 [data-theme="sekai-eter"] .chat-bubble.is-user {
-  background: #48236f;
-  border: 1px solid rgba(212, 168, 232, 0.45);
-  border-radius: 22px 22px 8px 22px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  padding: 28px 22px 30px;
-  color: #fff6ff;
-}
-
-[data-theme="sekai-eter"] .chat-bubble.is-user::before,
-[data-theme="sekai-eter"] .chat-bubble.is-user::after {
-  content: "";
-  position: absolute;
-  pointer-events: none;
-  background-repeat: no-repeat;
-  background-size: contain;
-  opacity: 0.72;
-}
-
-[data-theme="sekai-eter"] .chat-bubble.is-user::before {
-  top: 5px;
-  left: 16px;
-  width: 42px;
-  height: 18px;
-  background-image: url("/static/assets/sekai/bubble-orb.svg");
-}
-
-[data-theme="sekai-eter"] .chat-bubble.is-user::after {
-  bottom: 4px;
-  right: 12px;
-  width: 80px;
-  height: 24px;
-  background-image: url("/static/assets/sekai/bubble-orbit.svg");
+  background: rgba(68, 40, 88, 0.92);
+  border: 1px solid rgba(243, 165, 228, 0.28);
+  border-radius: 16px 16px 6px 16px;
+  padding: 14px 18px;
+  color: #faf0f9;
 }
 
 [data-theme="sekai-eter"] .rail {
-  background: rgba(26, 20, 31, 0.94);
+  background: rgba(24, 19, 29, 0.95);
   border: 1px solid var(--border-hairline);
-  border-radius: 16px;
+  border-radius: 14px;
   margin: 12px 0 12px 12px;
   height: calc(100vh - 24px);
   top: 12px;
 }
 
 [data-theme="sekai-eter"] .brand-mark {
-  background: transparent;
-  width: 32px;
-  height: 32px;
-  padding: 0;
+  background: rgba(243, 165, 228, 0.12);
+  border: 1px solid rgba(243, 165, 228, 0.24);
+  color: var(--accent);
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
 }
 
 [data-theme="sekai-eter"] .brand-title {
-  font-weight: 700;
-  font-size: 16px;
-  letter-spacing: -0.02em;
-  color: #f9dff4;
+  font-weight: 600;
+  font-size: 15px;
+  letter-spacing: -0.015em;
+  color: var(--text-primary);
 }
 
 [data-theme="sekai-eter"] .nav-btn {
-  border-radius: 10px;
+  border-radius: 9px;
   color: var(--text-secondary);
   font-weight: 500;
 }
 
 [data-theme="sekai-eter"] .nav-btn:hover {
-  background: rgba(243, 165, 228, 0.08);
+  background: rgba(245, 235, 244, 0.06);
   border-color: transparent;
   color: var(--text-primary);
 }
 
 [data-theme="sekai-eter"] .nav-btn.is-active {
-  background: rgba(243, 165, 228, 0.16);
-  border-color: rgba(243, 165, 228, 0.28);
-  color: #fde8f8;
+  background: rgba(243, 165, 228, 0.14);
+  border-color: rgba(243, 165, 228, 0.24);
+  color: var(--text-primary);
   font-weight: 600;
 }
 
@@ -157,51 +131,31 @@
 }
 
 [data-theme="sekai-eter"] .topbar {
-  background: rgba(31, 23, 37, 0.92);
+  background: rgba(26, 20, 32, 0.94);
   border: 1px solid var(--border-hairline);
-  border-radius: 14px;
+  border-radius: 12px;
   margin: 12px 20px 0;
   top: 12px;
 }
 
 [data-theme="sekai-eter"] .page-heading {
-  color: #f8dff3;
+  color: var(--text-primary);
   font-weight: 600;
   letter-spacing: -0.015em;
 }
 
 [data-theme="sekai-eter"] .slot-card {
-  background: rgba(31, 24, 37, 0.94);
+  background: rgba(27, 21, 33, 0.94);
   border: 1px solid var(--border-hairline);
-  border-radius: 14px;
+  border-radius: 12px;
 }
 
-/* Tarjeta líder UNIT-01: acento ciruela sutil + firma órbita HSR */
 [data-theme="sekai-eter"] .slot-card[data-slot="1"] {
-  background: rgba(54, 32, 74, 0.94);
-  border: 1px solid rgba(206, 158, 228, 0.34);
-  border-radius: 16px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  background: rgba(31, 24, 38, 0.95);
+  border-color: var(--border-strong);
 }
 
-[data-theme="sekai-eter"] .slot-card[data-slot="1"]::after {
-  content: "";
-  position: absolute;
-  top: 12px;
-  right: 78px;
-  width: 84px;
-  height: 28px;
-  background: url("/static/assets/sekai/bubble-orbit.svg") no-repeat center / contain;
-  pointer-events: none;
-  opacity: 0.42;
-}
-
-[data-theme="sekai-eter"] .slot-card[data-slot="1"] .slot-role,
-[data-theme="sekai-eter"] .slot-card[data-slot="1"] .field-label {
-  color: #dcc2e4;
-}
-
-/* Superficie CREMA con tinta ciruela para compositores y editores (sin halo neón) */
+/* Superficie CREMA con tinta ciruela para compositores y editores */
 [data-theme="sekai-eter"] .cream-panel {
   background: var(--cream-bg);
   color: var(--cream-ink);

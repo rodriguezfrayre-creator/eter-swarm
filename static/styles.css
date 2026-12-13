@@ -462,18 +462,11 @@ textarea {
   overflow: hidden;
 }
 
-.slot-card[data-slot="1"] {
+.slot-card[data-slot="1"],
+.slot-card[data-slot="6"] {
   grid-column: span 12;
-  background: linear-gradient(135deg, var(--bg-surface) 0%, var(--bg-elevated) 100%);
+  background: var(--bg-surface);
   border-color: var(--border-strong);
-}
-
-.slot-accent-bar {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 3px;
 }
 
 .slot-head {
@@ -928,25 +921,10 @@ textarea {
   gap: 8px;
 }
 
-/* Agent Monogram Badge (ZZZ / SekaiPop card identity) */
-.agent-avatar {
-  width: 40px;
-  height: 40px;
-  border-radius: 12px;
-  display: grid;
-  place-items: center;
-  font-family: var(--font-display, "Chakra Petch", sans-serif);
-  font-weight: 800;
-  font-size: 14px;
-  letter-spacing: -0.02em;
-  flex-shrink: 0;
-  border: 1.5px solid currentColor;
-}
-
 .slot-head-left {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
 }
 
@@ -1024,7 +1002,7 @@ textarea {
   white-space: pre;
 }
 
-/* Phase 3+: Full-Height Odysseus Studio Chat + Fairy Web & Knowledge Rail */
+/* Phase 3+: Full-Height Studio Chat + Fairy Web & Knowledge Rail */
 .chat-studio-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 330px;
@@ -2172,6 +2150,73 @@ textarea {
 .bridge-key-field {
   flex: 1;
   min-width: 220px;
+}
+
+.brand-logo-svg {
+  width: 16px;
+  height: 16px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.8;
+}
+
+/* Quiet inline quota readout (no rainbow card bars) */
+.quota-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.quota-inline-bar {
+  display: inline-flex;
+  width: 48px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-hairline);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.quota-inline-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--text-secondary);
+}
+
+.quota-inline-fill.is-low {
+  background: var(--warn);
+}
+
+.slot-meta-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.slot-config-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.8fr) minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+  width: 100%;
+}
+
+.slot-config-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-hairline);
 }
 
 .bridge-model-field {

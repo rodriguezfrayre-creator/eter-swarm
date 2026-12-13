@@ -18,7 +18,15 @@
     diffs: {},
   };
 
-  const AVATARS = { 1: "A1", 2: "H2", 3: "S3", 4: "Q4", 5: "B5", 6: "F0" };
+  function unitStatusDotClass(s) {
+    const rt = s.runtime || {};
+    const st = rt.status || "idle";
+    const logged = Boolean(rt.auth?.logged_in);
+    if (st === "running") return "is-running";
+    if (st === "error" || st === "stopped") return "is-error";
+    if (s.reserved || !logged) return "is-warn";
+    return "is-ok";
+  }
 
   const EFFORT_LABELS = {
     low: "Bajo",
@@ -271,10 +279,11 @@
         } else if (q.available && !q.unlimited && Number(q.primary_free ?? 100) < 20) {
           rightCls += " is-low";
         }
+        const dotCls = unitStatusDotClass(s);
         return `
           <button class="roster-item" type="button" data-jump-slot="${s.id}" title="${escapeHtml(s.code)} · ${escapeHtml(dm.name)} (${escapeHtml(effortLabel(dm.effort))})">
             <span class="roster-left">
-              <span class="slot-dot" style="background:${escapeHtml(s.accent)}"></span>
+              <span class="slot-status-dot ${dotCls}" aria-hidden="true"></span>
               <span class="roster-name">${escapeHtml(s.name)}</span>
             </span>
             <span class="${rightCls}">${escapeHtml(rightText)}</span>
@@ -349,66 +358,39 @@
         const hasLogs = isRunning || (Array.isArray(rt.events) && rt.events.length > 0);
         const q = s.quota || {};
         const qFree = q.unlimited ? 100 : (q.available ? Number(q.primary_free ?? 100) : null);
-        const qClass = qFree === null ? "quota-ok" : (qFree >= 50 ? "quota-ok" : (qFree >= 20 ? "quota-warn" : "quota-low"));
-        const dotCls =
-          st === "running"
-            ? "is-running"
-            : st === "error" || st === "stopped"
-              ? "is-error"
-              : s.reserved
-                ? "is-warn"
-                : logged
-                  ? "is-ok"
-                  : "is-warn";
+        const dotCls = unitStatusDotClass(s);
         const statusText = s.reserved && !isRunning ? "Reserva" : !logged ? "Sin login" : statusLabel(st);
-        const quotaHtml = q.available
-          ? `<div class="quota-bar-wrap">
-              <div class="quota-bar-meta mono-num">
-                <span>${q.unlimited ? "Cuota local ilimitada" : `5h libre: <strong>${Math.round(qFree)}%</strong>`}</span>
-                <span>${q.unlimited ? "$0 · GPU" : `7d: ${Math.round(q.secondary_free ?? 0)}%`}</span>
-              </div>
-              <div class="quota-bar-track"><div class="quota-bar-fill ${qClass}" style="width:${Math.max(4, Math.min(100, qFree ?? 0))}%"></div></div>
+        const quotaInlineHtml = q.available
+          ? `<div class="quota-inline mono-num" title="${q.unlimited ? "Ejecución local sin costo" : `Ventana 5h: ${Math.round(qFree)}% libre · Ventana 7d: ${Math.round(q.secondary_free ?? 0)}% libre`}">
+              <span>${q.unlimited ? "Local · ∞" : `5h ${Math.round(qFree)}%`}</span>
+              ${
+                q.unlimited
+                  ? ""
+                  : `<span class="quota-inline-bar" aria-hidden="true"><span class="quota-inline-fill ${qFree < 20 ? "is-low" : ""}" style="width:${Math.max(4, Math.min(100, qFree))}%"></span></span>
+                     <span style="color:var(--text-muted);">7d ${Math.round(q.secondary_free ?? 0)}%</span>`
+              }
             </div>`
           : "";
 
         return `
           <article class="slot-card" data-slot="${s.id}">
             <div class="slot-head">
-              <div class="slot-head-left">
-                <div class="agent-avatar" style="color:${escapeHtml(s.accent)};background:${escapeHtml(s.accent)}1a;">${AVATARS[s.id] || `U${s.id}`}</div>
-                <div class="slot-id-group">
-                  <div class="slot-code-row">
-                    <h3 class="slot-name">${escapeHtml(s.name)}</h3>
-                    <span class="slot-status-inline">
-                      <span class="slot-status-dot ${dotCls}" aria-hidden="true"></span>
-                      ${escapeHtml(statusText)}
-                    </span>
-                  </div>
-                  <p class="slot-role mono-num">${escapeHtml(s.code)} · @${escapeHtml(s.handle || `unit${s.id}`)} · ${escapeHtml(s.role)}</p>
+              <div class="slot-id-group">
+                <div class="slot-code-row">
+                  <span class="slot-status-dot ${dotCls}" aria-hidden="true"></span>
+                  <h3 class="slot-name">${escapeHtml(s.name)}</h3>
+                  <span class="quiet-meta mono-num">@${escapeHtml(s.handle || `unit${s.id}`)}</span>
+                  ${s.id === 1 ? `<span class="quiet-meta">· Líder</span>` : ""}
+                  ${s.reserved ? `<span class="quiet-meta" style="color:var(--warn);">· Reserva</span>` : ""}
+                  ${isRunning ? `<span class="quiet-meta" style="color:var(--accent);">· Activo</span>` : ""}
                 </div>
+                <p class="slot-role">${escapeHtml(s.role)}</p>
               </div>
               <div class="slot-head-actions">
+                ${quotaInlineHtml}
                 ${!logged ? `<button class="btn btn-sm" type="button" data-login-slot="${s.id}">Login</button>` : ""}
                 <button class="btn btn-sm btn-ghost" type="button" data-focus-slot="${s.id}">Foco</button>
               </div>
-            </div>
-
-            ${quotaHtml}
-
-            <div class="slot-controls-compact">
-              <label class="field">
-                <span class="field-label">Modelo</span>
-                <select class="field-select" data-field="model" data-slot-id="${s.id}">
-                  ${buildModelOptions(s)}
-                </select>
-              </label>
-              <label class="field">
-                <span class="field-label">Esfuerzo</span>
-                <select class="field-select" data-field="effort" data-slot-id="${s.id}">
-                  ${buildEffortOptions(s)}
-                </select>
-              </label>
-              <button class="btn btn-sm" type="button" data-save-slot="${s.id}">Aplicar</button>
             </div>
 
             <div class="slot-prompt-bar">
@@ -433,23 +415,41 @@
 
             <details class="slot-more-details">
               <summary class="slot-more-summary mono-num">
-                <span>${totText}${rt.worktree_branch ? ` · ${escapeHtml(rt.worktree_branch)}` : ""}</span>
-                <span>Opciones</span>
+                <span>${escapeHtml(dm.name)} · ${escapeHtml(effortLabel(dm.effort))} · ${totText}${rt.worktree_branch ? ` · ${escapeHtml(rt.worktree_branch)}` : ""}</span>
+                <span>Ajustar</span>
               </summary>
               <div class="slot-more-body">
-                <label class="field slot-more-sandbox">
-                  <span class="field-label">Sandbox</span>
-                  <select class="field-select" data-field="sandbox" data-slot-id="${s.id}">
-                    <option value="workspace-write" ${s.sandbox === "workspace-write" ? "selected" : ""}>workspace-write</option>
-                    <option value="read-only" ${s.sandbox === "read-only" ? "selected" : ""}>read-only</option>
-                  </select>
-                </label>
-                <div class="inline-actions">
-                  ${s.model ? `<button class="btn btn-sm btn-ghost" type="button" data-auto-slot="${s.id}">Auto</button>` : ""}
-                  <button class="btn btn-sm btn-ghost" type="button" data-toggle-reserve="${s.id}" data-reserved="${s.reserved ? "1" : "0"}">
-                    ${s.reserved ? "Activar" : "Reservar"}
-                  </button>
-                  <button class="btn btn-sm btn-ghost" type="button" data-login-slot="${s.id}">Login</button>
+                <div class="slot-config-grid">
+                  <label class="field">
+                    <span class="field-label">Modelo</span>
+                    <select class="field-select" data-field="model" data-slot-id="${s.id}">
+                      ${buildModelOptions(s)}
+                    </select>
+                  </label>
+                  <label class="field">
+                    <span class="field-label">Esfuerzo</span>
+                    <select class="field-select" data-field="effort" data-slot-id="${s.id}">
+                      ${buildEffortOptions(s)}
+                    </select>
+                  </label>
+                  <label class="field">
+                    <span class="field-label">Sandbox</span>
+                    <select class="field-select" data-field="sandbox" data-slot-id="${s.id}">
+                      <option value="workspace-write" ${s.sandbox === "workspace-write" ? "selected" : ""}>workspace-write</option>
+                      <option value="read-only" ${s.sandbox === "read-only" ? "selected" : ""}>read-only</option>
+                    </select>
+                  </label>
+                  <button class="btn btn-sm" type="button" data-save-slot="${s.id}">Aplicar</button>
+                </div>
+                <div class="slot-config-actions">
+                  <span class="quiet-meta mono-num">${escapeHtml(s.code)} · ${escapeHtml(statusText)}</span>
+                  <div class="inline-actions">
+                    ${s.model ? `<button class="btn btn-sm btn-ghost" type="button" data-auto-slot="${s.id}">Auto</button>` : ""}
+                    <button class="btn btn-sm btn-ghost" type="button" data-toggle-reserve="${s.id}" data-reserved="${s.reserved ? "1" : "0"}">
+                      ${s.reserved ? "Activar" : "Reservar"}
+                    </button>
+                    <button class="btn btn-sm btn-ghost" type="button" data-login-slot="${s.id}">Login</button>
+                  </div>
                 </div>
               </div>
             </details>
@@ -547,8 +547,8 @@
         const dm = resolveDisplayModel(s);
         return `
           <button class="slot-chip ${sel ? "is-selected" : ""}" type="button" data-pick-slot="${s.id}">
-            <span class="slot-dot" style="background:${escapeHtml(s.accent)}"></span>
-            ${escapeHtml(s.code)} · ${escapeHtml(dm.name)}${s.reserved ? " (Reserva)" : ""}
+            <span class="slot-status-dot ${unitStatusDotClass(s)}" aria-hidden="true"></span>
+            ${escapeHtml(s.name)} · ${escapeHtml(dm.name)}${s.reserved ? " (Reserva)" : ""}
           </button>`;
       })
       .join("");
@@ -718,9 +718,9 @@
           <article class="compare-card">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
               <div>
-                <span class="slot-code" style="color:${escapeHtml(s.accent)}">${escapeHtml(s.code)}</span>
+                <span class="slot-code mono-num">${escapeHtml(s.code)}</span>
                 <strong style="margin-left:6px;">${escapeHtml(s.name)}</strong>
-                <span class="model-pill mono-num" style="margin-left:6px;">${escapeHtml(dm.name)} · ${escapeHtml(effortLabel(dm.effort))}</span>
+                <span class="quiet-meta mono-num" style="margin-left:8px;">${escapeHtml(dm.name)} · ${escapeHtml(effortLabel(dm.effort))}</span>
               </div>
               <span class="status-pill status-${escapeHtml(rt.status || "idle")}">${escapeHtml(statusLabel(rt.status || "idle"))}</span>
             </div>
@@ -831,8 +831,8 @@
         const dm = resolveDisplayModel(s);
         return `
           <button class="slot-chip ${active ? "is-selected" : ""}" type="button" data-switch-focus="${s.id}">
-            <span class="slot-dot" style="background:${escapeHtml(s.accent)}"></span>
-            ${escapeHtml(s.code)} · ${escapeHtml(s.name)} (${escapeHtml(dm.name)})
+            <span class="slot-status-dot ${unitStatusDotClass(s)}" aria-hidden="true"></span>
+            ${escapeHtml(s.name)} (${escapeHtml(dm.name)})
           </button>`;
       })
       .join("");
@@ -853,17 +853,13 @@
     els.focusSplitContainer.innerHTML = `
       <div class="focus-pane">
         <div class="slot-head">
-          <div class="slot-head-left">
-            <div class="agent-avatar" style="color:${escapeHtml(s.accent)};background:${escapeHtml(s.accent)}1f;">${AVATARS[s.id] || `U${s.id}`}</div>
-            <div class="slot-id-group">
-              <div class="slot-code-row" style="flex-wrap:wrap;">
-                <span class="slot-code mono-num" style="color:${escapeHtml(s.accent)}">${escapeHtml(s.code)}</span>
-                <span class="status-pill status-${escapeHtml(st)}">${escapeHtml(statusLabel(st))}</span>
-                <span class="model-pill mono-num">${dm.isAuto ? "Auto · " : ""}${escapeHtml(dm.name)} · ${escapeHtml(effortLabel(dm.effort))}</span>
-              </div>
+          <div class="slot-id-group">
+            <div class="slot-code-row">
+              <span class="slot-status-dot ${unitStatusDotClass(s)}" aria-hidden="true"></span>
               <h3 class="slot-name">${escapeHtml(s.name)}</h3>
-              <p class="slot-role">${escapeHtml(s.role)}</p>
+              <span class="quiet-meta mono-num">${escapeHtml(s.code)} · ${escapeHtml(dm.name)} (${escapeHtml(effortLabel(dm.effort))})</span>
             </div>
+            <p class="slot-role">${escapeHtml(s.role)}</p>
           </div>
           <div class="mode-switch">
             <button class="mode-btn ${state.focusTab === "stream" ? "is-active" : ""}" type="button" data-ftab="stream">Stream</button>
@@ -1419,7 +1415,7 @@
         .map(
           (s) => `
             <div class="identity-unit-row">
-              <strong class="mono-num" style="color:${escapeHtml(s.accent)};font-size:12px;">${escapeHtml(s.code)}</strong>
+              <strong class="mono-num" style="font-size:12px;">${escapeHtml(s.code)}</strong>
               <input class="field-input" type="text" data-id-name="${s.id}" value="${escapeHtml(s.name)}" placeholder="Nombre" aria-label="Nombre de ${escapeHtml(s.code)}">
               <input class="field-input mono-num" type="text" data-id-handle="${s.id}" value="@${escapeHtml(s.handle || `unit${s.id}`)}" placeholder="@alias" aria-label="Alias de ${escapeHtml(s.code)}">
               <input class="field-input" type="text" data-id-role="${s.id}" value="${escapeHtml(s.role)}" placeholder="Rol" aria-label="Rol de ${escapeHtml(s.code)}">
