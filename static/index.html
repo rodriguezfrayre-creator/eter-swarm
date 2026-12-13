@@ -7,8 +7,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/themes.css?v=3.3">
-  <link rel="stylesheet" href="/static/styles.css?v=3.3">
+  <link rel="stylesheet" href="/static/themes.css?v=3.4">
+  <link rel="stylesheet" href="/static/styles.css?v=3.4">
 </head>
 <body>
   <div class="app-shell">
@@ -352,14 +352,16 @@
               <div class="chat-toolbar">
                 <div class="chat-toolbar-left">
                   <label class="chat-ctrl-inline">
-                    <span class="field-label">Destino</span>
+                    <span class="field-label">Sala</span>
                     <select id="chatTargetSelect" class="field-select" style="width:auto;">
-                      <option value="6" selected>UNIT-06 · Fairy Local (RTX 3050 · $0)</option>
-                      <option value="0">UNIT-00 · Antigravity (Supervisor)</option>
-                      <option value="1">UNIT-01 · Astra Prime (Arquitecto)</option>
-                      <option value="3">UNIT-03 · Silver Core (Backend)</option>
-                      <option value="4">UNIT-04 · Stelle QA</option>
-                      <option value="1,3,6">Comparar ×3 (Astra + Sol + Fairy)</option>
+                      <option value="-1" selected>Sala de Debate (Todos · usa @)</option>
+                      <option value="6">Directo: UNIT-06 · Fairy Local ($0)</option>
+                      <option value="0">Directo: UNIT-00 · Antigravity (Supervisor)</option>
+                      <option value="1">Directo: UNIT-01 · Astra Prime</option>
+                      <option value="3">Directo: UNIT-03 · Silver Core</option>
+                      <option value="4">Directo: UNIT-04 · Stelle QA</option>
+                      <option value="1,3,6">Comparar ×3 (Astra + Silver + Fairy)</option>
+                      <option value="0,1,3,4,6">Consejo Completo (@todos)</option>
                     </select>
                   </label>
                   <label class="chat-ctrl-inline" title="Motor cognitivo 2026 para Fairy Local (OptiLLM / TTD-DR / AdaMEM)">
@@ -392,15 +394,18 @@
               <div id="chatFeed" class="chat-feed"></div>
 
               <div class="panel-box cream-panel chat-composer">
-                <textarea id="chatInput" class="field-textarea chat-textarea" rows="2" placeholder="Habla con Fairy, el escuadrón o @antigravity... Enter envía · Shift+Enter nueva línea · /deep · /reflect · /repo · /calc · /regla"></textarea>
+                <div id="mentionPopup" class="mention-popup" role="listbox" aria-label="Etiquetar agente" hidden></div>
+                <textarea id="chatInput" class="field-textarea chat-textarea" rows="2" placeholder="Debate con todos: escribe @ para etiquetar (@antigravity, @fairy, @astra, @silver, @stelle, @todos)... Enter envía · Shift+Enter nueva línea"></textarea>
                 <div class="chat-composer-bar">
                   <div class="chat-composer-hints">
+                    <button class="slot-chip chat-cmd-chip" type="button" data-insert-mention="@antigravity ">@antigravity</button>
+                    <button class="slot-chip chat-cmd-chip" type="button" data-insert-mention="@fairy ">@fairy</button>
+                    <button class="slot-chip chat-cmd-chip" type="button" data-insert-mention="@astra ">@astra</button>
+                    <button class="slot-chip chat-cmd-chip" type="button" data-insert-mention="@silver ">@silver</button>
+                    <button class="slot-chip chat-cmd-chip" type="button" data-insert-mention="@todos ">@todos</button>
                     <button class="slot-chip chat-cmd-chip" type="button" data-insert-cmd="/deep ">/deep</button>
-                    <button class="slot-chip chat-cmd-chip" type="button" data-insert-cmd="/reflect ">/reflect</button>
                     <button class="slot-chip chat-cmd-chip" type="button" data-insert-cmd="/repo ">/repo</button>
-                    <button class="slot-chip chat-cmd-chip" type="button" data-insert-cmd="/calc ">/calc</button>
                     <button class="slot-chip chat-cmd-chip" type="button" data-insert-cmd="/regla ">/regla</button>
-                    <button class="slot-chip chat-cmd-chip" type="button" data-insert-cmd="@antigravity ">@antigravity</button>
                     <label class="chat-resume-label">
                       <input id="chatResumeChk" type="checkbox"> Continuar hilo
                     </label>
@@ -529,6 +534,6 @@ CLI:        eter-swarm inbox --pending | eter-swarm reply "Respuesta directa al 
   </div>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script src="/static/app.js?v=3.3"></script>
+  <script src="/static/app.js?v=3.4"></script>
 </body>
 </html>

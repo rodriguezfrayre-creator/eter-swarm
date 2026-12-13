@@ -1239,11 +1239,79 @@ textarea {
 }
 
 .chat-composer {
+  position: relative;
   padding: 14px 16px;
   display: flex;
   flex-direction: column;
   gap: 10px;
   flex-shrink: 0;
+}
+
+.mention-popup {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: calc(100% + 8px);
+  z-index: 40;
+  max-height: 270px;
+  overflow-y: auto;
+  padding: 6px;
+  border-radius: var(--radius-panel);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.42);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.mention-popup[hidden] {
+  display: none;
+}
+
+.mention-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 11px;
+  border-radius: var(--radius-control);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  font-size: 12.5px;
+}
+
+.mention-option:hover,
+.mention-option.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.mention-option-tag {
+  font-family: var(--font-mono, "JetBrainsMono Nerd Font", monospace);
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.mention-option-desc {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.mention-tag {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--accent-2);
+  font-family: var(--font-mono, "JetBrainsMono Nerd Font", monospace);
+  font-size: 12.5px;
+  font-weight: 600;
 }
 
 .chat-textarea {

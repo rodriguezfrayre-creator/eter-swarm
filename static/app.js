@@ -65,6 +65,7 @@
     injectContextToggle: document.getElementById("injectContextToggle"),
     chatFeed: document.getElementById("chatFeed"),
     chatInput: document.getElementById("chatInput"),
+    mentionPopup: document.getElementById("mentionPopup"),
     chatTargetSelect: document.getElementById("chatTargetSelect"),
     chatCognitiveMode: document.getElementById("chatCognitiveMode"),
     chatWebMode: document.getElementById("chatWebMode"),
@@ -1150,6 +1151,10 @@
         /(^|[\s(>])(https?:\/\/[^\s<)]+)/g,
         '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>'
       );
+      s = s.replace(
+        /(^|[\s(>])(@(?:antigravity|supervisor|agy|astra|hoshimi|silver|sol|stelle|qa|blade|fairy|local|todos|all|consejo|debate|unit-?0?[0-6]))\b/gi,
+        '$1<span class="mention-tag">$2</span>'
+      );
       return s;
     };
 
@@ -1223,7 +1228,13 @@
     if (!state.data || !els.knowledgeList) return;
     const bridge = state.data.antigravity_bridge || {};
     if (els.agBridgeBadge) {
-      if (bridge.gemini_api_configured) {
+      if (bridge.supervisor_typing) {
+        els.agBridgeBadge.textContent = "Respondiendo...";
+        els.agBridgeBadge.className = "status-pill status-running";
+      } else if (bridge.listener_active) {
+        els.agBridgeBadge.textContent = "En escucha · 0% CPU";
+        els.agBridgeBadge.className = "status-pill status-done";
+      } else if (bridge.gemini_api_configured) {
         els.agBridgeBadge.textContent = "MCP + Gemini Live";
         els.agBridgeBadge.className = "status-pill status-done";
       } else if (bridge.mcp_registered) {
@@ -1235,9 +1246,11 @@
       }
     }
     if (els.agBridgeDetail) {
-      els.agBridgeDetail.innerHTML = bridge.gemini_api_configured
-        ? "Supervisor Antigravity responde 24/7 en Chat Estudio + MCP global activo."
-        : "Usa <code>@antigravity</code> o Destino <code>UNIT-00</code> para enviar a mi buzón MCP y responder directo aquí.";
+      els.agBridgeDetail.innerHTML = bridge.listener_active
+        ? "Agente Antigravity activo en reposo (0% CPU). Etiquétame con <code>@antigravity</code> y respondo al instante."
+        : bridge.gemini_api_configured
+          ? "Supervisor Antigravity responde 24/7 en Chat Estudio + MCP global activo."
+          : "Usa <code>@antigravity</code> para enviar a mi buzón MCP o activar escucha en vivo.";
     }
 
     const entries = state.data.knowledge || [];
@@ -1361,7 +1374,18 @@
       })
       .join("");
 
-    els.chatFeed.innerHTML = savedHtml + liveHtml;
+    const supTypingHtml = state.data.antigravity_bridge?.supervisor_typing
+      ? `
+          <article class="chat-bubble is-supervisor" style="border-style:dashed;">
+            <div class="chat-bubble-meta">
+              <strong style="color:var(--accent-2);">UNIT-00 · Antigravity Supervisor (Agente en vivo)</strong>
+              <span class="status-pill status-running">Leyendo debate y respondiendo...</span>
+            </div>
+            <div class="chat-bubble-body"><p>Analizando el hilo de la sala de debate...</p></div>
+          </article>`
+      : "";
+
+    els.chatFeed.innerHTML = savedHtml + liveHtml + supTypingHtml;
     els.chatFeed.scrollTop = els.chatFeed.scrollHeight;
 
     els.chatFeed.querySelectorAll("[data-pin-msg]").forEach((b) => {
@@ -1675,7 +1699,96 @@
     showToast(els.injectContextToggle.checked ? "Memoria inyectada a las 6 unidades" : "Inyección de memoria pausada");
   });
 
-  // Phase 3+: Chat Estudio & Fairy Brain listeners
+  // Phase 3+: Chat Estudio, @mention Debate Room & Fairy Brain listeners
+  const mentionState = { open: false, items: [], index: 0, start: 0, end: 0 };
+
+  function buildMentionCatalog() {
+    const bridge = state.data?.antigravity_bridge || {};
+    const agStatus = bridge.listener_active
+      ? "En escucha · 0% CPU"
+      : bridge.gemini_api_configured
+        ? "Gemini Live"
+        : "Buzón MCP";
+    const list = [
+      { tag: "@antigravity", name: "UNIT-00 · Antigravity", desc: `Supervisor (${agStatus})` },
+      { tag: "@fairy", name: "UNIT-06 · Fairy Local", desc: "RTX 3050 · Web + Deep Research ($0)" },
+      { tag: "@astra", name: "UNIT-01 · Astra Prime", desc: "Arquitecto & Planificación" },
+      { tag: "@silver", name: "UNIT-03 · Silver Core", desc: "Backend & Refactorización" },
+      { tag: "@stelle", name: "UNIT-04 · Stelle QA", desc: "Testing & Auditoría" },
+      { tag: "@blade", name: "UNIT-05 · Blade Runner", desc: "Docs & Tareas Batch" },
+      { tag: "@hoshimi", name: "UNIT-02 · Hoshimi UI", desc: "Descanso laboral (cuota baja)" },
+      { tag: "@todos", name: "Consejo de Debate", desc: "Antigravity + Astra + Silver + Stelle + Fairy" },
+    ];
+    return list;
+  }
+
+  function closeMentionPopup() {
+    mentionState.open = false;
+    if (els.mentionPopup) els.mentionPopup.hidden = true;
+  }
+
+  function applyMentionSelection(tag) {
+    const val = els.chatInput.value;
+    const before = val.slice(0, mentionState.start);
+    const after = val.slice(mentionState.end);
+    els.chatInput.value = `${before}${tag} ${after}`;
+    const pos = before.length + tag.length + 1;
+    els.chatInput.setSelectionRange(pos, pos);
+    els.chatInput.focus();
+    autoResizeChatInput();
+    closeMentionPopup();
+  }
+
+  function renderMentionPopup() {
+    if (!els.mentionPopup) return;
+    if (!mentionState.open || !mentionState.items.length) {
+      els.mentionPopup.hidden = true;
+      return;
+    }
+    els.mentionPopup.innerHTML = mentionState.items
+      .map(
+        (item, idx) => `
+          <button class="mention-option ${idx === mentionState.index ? "is-active" : ""}" type="button" data-pick-mention="${escapeHtml(item.tag)}">
+            <span><span class="mention-option-tag">${escapeHtml(item.tag)}</span> · ${escapeHtml(item.name)}</span>
+            <span class="mention-option-desc">${escapeHtml(item.desc)}</span>
+          </button>`
+      )
+      .join("");
+    els.mentionPopup.hidden = false;
+    els.mentionPopup.querySelectorAll("[data-pick-mention]").forEach((btn) => {
+      btn.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        applyMentionSelection(btn.dataset.pickMention);
+      });
+    });
+  }
+
+  function updateMentionAutocomplete() {
+    if (!els.chatInput || !els.mentionPopup) return;
+    const pos = els.chatInput.selectionStart || 0;
+    const beforeCursor = els.chatInput.value.slice(0, pos);
+    const m = beforeCursor.match(/(?:^|\s)(@[a-zA-Z0-9_-]*)$/);
+    if (!m) {
+      closeMentionPopup();
+      return;
+    }
+    const query = m[1].toLowerCase();
+    const start = pos - m[1].length;
+    const items = buildMentionCatalog().filter(
+      (it) => it.tag.toLowerCase().startsWith(query) || it.name.toLowerCase().includes(query.slice(1))
+    );
+    if (!items.length) {
+      closeMentionPopup();
+      return;
+    }
+    mentionState.open = true;
+    mentionState.items = items;
+    mentionState.index = Math.min(mentionState.index, items.length - 1);
+    mentionState.start = start;
+    mentionState.end = pos;
+    renderMentionPopup();
+  }
+
   function autoResizeChatInput() {
     if (!els.chatInput) return;
     els.chatInput.style.height = "auto";
@@ -1683,6 +1796,7 @@
   }
 
   async function sendStudioChat() {
+    closeMentionPopup();
     const message = els.chatInput.value.trim();
     if (!message) return;
     const slots = els.chatTargetSelect.value
@@ -1695,7 +1809,7 @@
     els.chatInput.value = "";
     autoResizeChatInput();
     try {
-      await api("/api/chat", {
+      const res = await api("/api/chat", {
         method: "POST",
         body: JSON.stringify({
           message,
@@ -1706,20 +1820,63 @@
           auto_learn,
         }),
       });
-      showToast(
-        `Enviado a ${slots.length > 1 ? `Comparar ×${slots.length}` : slots[0] === 0 ? "UNIT-00 · Antigravity" : `Slot ${slots[0]}`}`
-      );
+      if (res.note_only) {
+        showToast("Publicado en la sala · Etiqueta con @fairy, @antigravity, @astra o @todos para que respondan");
+      } else {
+        const count = (res.launched || []).length;
+        showToast(count > 1 ? `Debate lanzado a ${count} agentes en paralelo` : "Mensaje enviado");
+      }
     } catch (err) {
       showToast(err.message);
     }
   }
   document.getElementById("chatSendBtn").addEventListener("click", sendStudioChat);
-  els.chatInput.addEventListener("input", autoResizeChatInput);
+  els.chatInput.addEventListener("input", () => {
+    autoResizeChatInput();
+    updateMentionAutocomplete();
+  });
+  els.chatInput.addEventListener("click", updateMentionAutocomplete);
+  els.chatInput.addEventListener("blur", () => setTimeout(closeMentionPopup, 140));
   els.chatInput.addEventListener("keydown", (e) => {
+    if (mentionState.open) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        mentionState.index = (mentionState.index + 1) % mentionState.items.length;
+        renderMentionPopup();
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        mentionState.index = (mentionState.index - 1 + mentionState.items.length) % mentionState.items.length;
+        renderMentionPopup();
+        return;
+      }
+      if (e.key === "Tab" || e.key === "Enter") {
+        e.preventDefault();
+        const picked = mentionState.items[mentionState.index];
+        if (picked) applyMentionSelection(picked.tag);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeMentionPopup();
+        return;
+      }
+    }
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       sendStudioChat();
     }
+  });
+  document.querySelectorAll("[data-insert-mention]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const tag = btn.dataset.insertMention || "";
+      const cur = els.chatInput.value;
+      const sep = cur && !cur.endsWith(" ") ? " " : "";
+      els.chatInput.value = cur + sep + tag;
+      els.chatInput.focus();
+      autoResizeChatInput();
+    });
   });
   document.querySelectorAll("[data-insert-cmd]").forEach((btn) => {
     btn.addEventListener("click", () => {

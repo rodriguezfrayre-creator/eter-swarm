@@ -109,3 +109,22 @@ def test_supervisor_inbox_and_mcp_11_tools(tmp_path: Path) -> None:
     finally:
         proc.terminate()
         proc.wait(timeout=3)
+
+
+def test_parse_chat_mentions_multi_agent_debate() -> None:
+    import server
+
+    slots_cfg = [
+        {"id": 1, "name": "Astra Prime", "reserved": False},
+        {"id": 2, "name": "Hoshimi UI", "reserved": True},
+        {"id": 3, "name": "Silver Core", "reserved": False},
+        {"id": 4, "name": "Stelle QA", "reserved": False},
+        {"id": 5, "name": "Blade Runner", "reserved": False},
+        {"id": 6, "name": "Fairy Local", "reserved": False},
+    ]
+    assert server.parse_chat_mentions("Hola @antigravity qué opinas?", slots_cfg) == [0]
+    assert server.parse_chat_mentions("@fairy busca esto y @astra audita", slots_cfg) == [6, 1]
+    assert server.parse_chat_mentions("@todos debatamos SQLite vs Postgres", slots_cfg) == [0, 1, 3, 4, 6]
+    assert 2 not in server.parse_chat_mentions("@todos", slots_cfg)
+    assert server.parse_chat_mentions("@hoshimi despierta", slots_cfg) == [2]
+    assert server.parse_chat_mentions("Solo nota sin arroba", slots_cfg) == []

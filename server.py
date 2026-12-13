@@ -539,6 +539,9 @@ class SwarmHub:
         self._restore_from_db()
         self.previews = preview_ops.PreviewManager()
         self.clients: set[WebSocket] = set()
+        self.supervisor_event = asyncio.Event()
+        self.supervisor_listeners: int = 0
+        self.supervisor_typing: bool = False
 
     def _restore_from_db(self) -> None:
         latest = db.get_latest_runs_by_slot()
@@ -673,6 +676,8 @@ class SwarmHub:
             "antigravity_bridge": {
                 "mcp_registered": mcp_registered,
                 "gemini_api_configured": gemini_key,
+                "listener_active": self.supervisor_listeners > 0,
+                "supervisor_typing": self.supervisor_typing,
                 "pending_count": sum(1 for x in inbox if x.get("status") == "pending"),
             },
             "previews": self.previews.status_all(),
@@ -1887,11 +1892,79 @@ def _call_gemini_supervisor_sync(api_key: str, model: str, system_prompt: str, p
     return "".join(p.get("text", "") for p in parts).strip()
 
 
+MENTION_RE = re.compile(r"@([a-zA-Z0-9_-]+)")
+
+
+def parse_chat_mentions(message: str, slots_cfg: list[dict[str, Any]]) -> list[int]:
+    """Parse @mentions in a Chat Estudio message into ordered unique slot IDs (0=Antigravity, 1..6=Units)."""
+    aliases: dict[str, list[int]] = {
+        "antigravity": [0],
+        "supervisor": [0],
+        "agy": [0],
+        "unit0": [0],
+        "unit00": [0],
+        "unit-00": [0],
+        "astra": [1],
+        "arquitecto": [1],
+        "unit1": [1],
+        "unit01": [1],
+        "unit-01": [1],
+        "hoshimi": [2],
+        "ui": [2],
+        "unit2": [2],
+        "unit02": [2],
+        "unit-02": [2],
+        "silver": [3],
+        "sol": [3],
+        "backend": [3],
+        "unit3": [3],
+        "unit03": [3],
+        "unit-03": [3],
+        "stelle": [4],
+        "qa": [4],
+        "unit4": [4],
+        "unit04": [4],
+        "unit-04": [4],
+        "blade": [5],
+        "batch": [5],
+        "unit5": [5],
+        "unit05": [5],
+        "unit-05": [5],
+        "fairy": [6],
+        "local": [6],
+        "ollama": [6],
+        "unit6": [6],
+        "unit06": [6],
+        "unit-06": [6],
+    }
+    # Dynamic aliases from slot names in config
+    active_council = [0]
+    for s in slots_cfg:
+        sid = int(s["id"])
+        first = (s.get("name") or "").split()[0].lower()
+        if first and first not in aliases:
+            aliases[first] = [sid]
+        if not s.get("reserved") and sid in (1, 3, 4, 6):
+            active_council.append(sid)
+    aliases["todos"] = active_council
+    aliases["all"] = active_council
+    aliases["consejo"] = active_council
+    aliases["debate"] = active_council
+
+    found: list[int] = []
+    for raw_tag in MENTION_RE.findall(message or ""):
+        key = raw_tag.lower()
+        for sid in aliases.get(key, []):
+            if sid not in found:
+                found.append(sid)
+    return found
+
+
 @app.post("/api/chat")
 async def api_chat_send(req: ChatReq) -> dict[str, Any]:
     proj = hub.active_project()
     pid = proj["id"]
-    prev_msgs = db.list_chat_messages(pid, 12)[-6:]
+    prev_msgs = db.list_chat_messages(pid, 24)[-10:]
     raw_msg = req.message.strip()
     user_msg = db.add_chat_message(
         {
@@ -1904,28 +1977,37 @@ async def api_chat_send(req: ChatReq) -> dict[str, Any]:
     )
     await hub.broadcast({"type": "state", "state": hub.snapshot()})
 
-    # Build lightweight recent conversation context so Studio Chat feels truly conversational
+    # Build rich multi-agent debate history so every unit sees who said what
+    slot_names = {int(s["id"]): f"{s['code']} · {s['name']}" for s in hub.config["slots"]}
+    slot_names[0] = "UNIT-00 · Antigravity Supervisor"
     history_lines = []
     for m in prev_msgs:
-        who = (
-            "Usuario"
-            if m["role"] == "user"
-            else ("UNIT-00 · Antigravity Supervisor" if m.get("slot_id") == 0 else f"Asistente (Slot {m.get('slot_id')})")
-        )
-        history_lines.append(f"{who}: {(m.get('content') or '')[:400]}")
+        who = "Tú (Eter)" if m["role"] == "user" else slot_names.get(m.get("slot_id"), f"Slot {m.get('slot_id')}")
+        history_lines.append(f"{who}: {(m.get('content') or '')[:460]}")
     chat_prompt = raw_msg
     if history_lines and not req.resume:
-        chat_prompt = "Historial reciente del chat:\n" + "\n".join(history_lines) + "\n\nMensaje actual del usuario:\n" + chat_prompt
+        chat_prompt = (
+            "Sala de Debate grupal de .eter Swarm (últimos mensajes):\n"
+            + "\n".join(history_lines)
+            + "\n\nMensaje actual de Eter:\n"
+            + chat_prompt
+            + "\n\nResponde participando en el debate de forma directa y constructiva."
+        )
 
-    target_slots = list(req.slots)
-    low_msg = raw_msg.lower()
-    if (low_msg.startswith("@antigravity") or low_msg.startswith("@supervisor")) and 0 not in target_slots:
-        target_slots = [0]
+    # Resolve targets: explicit @mentions ALWAYS take precedence in Debate Room or anywhere!
+    mentioned_slots = parse_chat_mentions(raw_msg, hub.config["slots"])
+    if mentioned_slots:
+        target_slots = mentioned_slots
+    elif req.slots == [-1]:
+        # Sala de Debate without @mention: post as room note without waking any agent
+        return {"ok": True, "user_message": user_msg, "launched": [], "errors": [], "note_only": True}
+    else:
+        target_slots = [int(x) for x in req.slots if int(x) >= 0]
 
     launched, errors = [], []
     for sid in target_slots:
         if int(sid) == 0:
-            # UNIT-00 · Antigravity Supervisor native bridge (MCP Inbox + optional Gemini Live API)
+            # UNIT-00 · Antigravity Supervisor live event-driven agent / MCP Inbox / optional Gemini Live
             inbox_item = db.add_supervisor_inbox(
                 {
                     "id": uuid.uuid4().hex[:10],
@@ -1934,15 +2016,25 @@ async def api_chat_send(req: ChatReq) -> dict[str, Any]:
                     "status": "pending",
                 }
             )
-            send_desktop_notify("UNIT-00 · Antigravity Supervisor", f"Mensaje en Chat Estudio: {raw_msg[:110]}")
+            send_desktop_notify("UNIT-00 · Antigravity (@antigravity)", f"Eter te mencionó: {raw_msg[:110]}")
             api_key = os.environ.get("GEMINI_API_KEY") or hub.config.get("gemini_api_key") or ""
             g_model = hub.config.get("gemini_model") or "gemini-2.5-flash"
-            if api_key:
+
+            if hub.supervisor_listeners > 0:
+                # Zero-CPU reactive Antigravity agent is connected and waiting right now!
+                hub.supervisor_typing = True
+                hub.supervisor_event.set()
+                await hub.broadcast({"type": "state", "state": hub.snapshot()})
+                launched.append({"slot_id": 0, "mode": "antigravity-live-agent", "inbox_id": inbox_item["id"]})
+            elif api_key:
+                hub.supervisor_typing = True
+                await hub.broadcast({"type": "state", "state": hub.snapshot()})
+
                 async def _run_gemini_sup(iid: str, p_id: str, prompt_txt: str, key: str, mdl: str) -> None:
                     loop = asyncio.get_running_loop()
                     ctx_doc = docs_ops.build_injected_context(p_id, proj["name"], max_chars=2600)
                     sys_p = (
-                        "Eres UNIT-00 · Antigravity Supervisor dentro de .eter Swarm, dirigiendo a las 6 unidades "
+                        "Eres UNIT-00 · Antigravity Supervisor dentro de la Sala de Debate de .eter Swarm, dirigiendo a las 6 unidades "
                         "(UNIT-01..05 Cloud Codex + UNIT-06 Fairy Local). Responde en español, técnico, directo y en Markdown.\n\n"
                         f"{ctx_doc}"
                     )
@@ -1950,6 +2042,8 @@ async def api_chat_send(req: ChatReq) -> dict[str, Any]:
                         reply_txt = await loop.run_in_executor(None, _call_gemini_supervisor_sync, key, mdl, sys_p, prompt_txt)
                     except Exception as exc:
                         reply_txt = f"Error llamando a Gemini Live ({mdl}): {exc}\n\nEl mensaje sigue en tu buzón MCP (`#{iid}`)."
+                    finally:
+                        hub.supervisor_typing = False
                     db.resolve_supervisor_inbox(iid, reply_txt)
                     db.add_chat_message(
                         {
@@ -1967,6 +2061,7 @@ async def api_chat_send(req: ChatReq) -> dict[str, Any]:
                 asyncio.create_task(_run_gemini_sup(inbox_item["id"], pid, chat_prompt, api_key, g_model))
                 launched.append({"slot_id": 0, "mode": "gemini-live", "inbox_id": inbox_item["id"]})
             else:
+                hub.supervisor_event.set()
                 db.add_chat_message(
                     {
                         "id": uuid.uuid4().hex[:10],
@@ -1977,10 +2072,8 @@ async def api_chat_send(req: ChatReq) -> dict[str, Any]:
                         "cognitive_mode": "Buzón MCP",
                         "content": (
                             f"**Recibido en el buzón de Antigravity Supervisor** (`#{inbox_item['id']}`).\n\n"
-                            "- El servidor MCP `eter-swarm` está conectado a tu sesión de Antigravity.\n"
-                            "- Dime en nuestra ventana de Antigravity *\"revisa el buzón de Swarm\"* (o ejecuta `eter-swarm reply \"...\"`) "
-                            "y mi respuesta aparecerá directo aquí como **UNIT-00 · Antigravity**.\n"
-                            "- *(Opcional)* Si quieres respuestas automáticas 24/7 sin cambiar de ventana, añade una `GEMINI_API_KEY` en **Supervisor, Temas & MCP**."
+                            "- El escucha en vivo no está activo en este instante, pero tu mensaje quedó en mi buzón MCP.\n"
+                            "- Dime en Antigravity *\"activa escucha Swarm\"* o *\"revisa el buzón\"* para que responda directo aquí."
                         ),
                     }
                 )
@@ -2048,9 +2141,54 @@ async def api_supervisor_inbox(pending: bool = False) -> dict[str, Any]:
     return {"inbox": db.list_supervisor_inbox(30, only_pending=pending)}
 
 
+@app.get("/api/supervisor/wait")
+async def api_supervisor_wait(timeout: float = 3600.0) -> dict[str, Any]:
+    """Zero-CPU event-driven long-poll for UNIT-00 Antigravity live daemon mode.
+
+    Blocks on an asyncio.Event (0.0% CPU) until a @antigravity mention arrives, then
+    returns the pending inbox items + recent multi-agent debate transcript immediately.
+    """
+    hub.supervisor_listeners += 1
+    await hub.broadcast({"type": "state", "state": hub.snapshot()})
+    try:
+        pending = db.list_supervisor_inbox(10, only_pending=True)
+        if not pending:
+            hub.supervisor_event.clear()
+            try:
+                if timeout > 0:
+                    await asyncio.wait_for(hub.supervisor_event.wait(), timeout=timeout)
+                else:
+                    await hub.supervisor_event.wait()
+            except asyncio.TimeoutError:
+                return {"ok": True, "timeout": True, "pending": []}
+            pending = db.list_supervisor_inbox(10, only_pending=True)
+
+        proj = hub.active_project()
+        recent_chat = db.list_chat_messages(proj["id"], 16)[-12:]
+        return {
+            "ok": True,
+            "timeout": False,
+            "project": proj,
+            "pending": pending,
+            "recent_chat": [
+                {
+                    "role": m["role"],
+                    "slot_id": m.get("slot_id"),
+                    "model": m.get("model"),
+                    "content": (m.get("content") or "")[:900],
+                }
+                for m in recent_chat
+            ],
+        }
+    finally:
+        hub.supervisor_listeners = max(0, hub.supervisor_listeners - 1)
+        await hub.broadcast({"type": "state", "state": hub.snapshot()})
+
+
 @app.post("/api/supervisor/reply")
 async def api_supervisor_reply(req: SupervisorReplyReq) -> dict[str, Any]:
     """Post an official UNIT-00 · Antigravity Supervisor reply directly into Chat Estudio."""
+    hub.supervisor_typing = False
     proj = hub.active_project()
     pid = proj["id"]
     if req.inbox_id:
