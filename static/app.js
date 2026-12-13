@@ -3,6 +3,9 @@
     data: null,
     ws: null,
     view: "squad",
+    missionSubtab: "kanban",
+    settingsSubtab: "identity",
+    chatPinnedBottom: true,
     focusSlotId: 1,
     focusTab: "stream", // stream | final
     focusRightTab: "diff", // diff | preview
@@ -66,7 +69,9 @@
     injectContextToggle: document.getElementById("injectContextToggle"),
     brandTitle: document.getElementById("brandTitle"),
     brandSub: document.getElementById("brandSub"),
+    projectCwdPreview: document.getElementById("projectCwdPreview"),
     chatFeed: document.getElementById("chatFeed"),
+    chatJumpBottomBtn: document.getElementById("chatJumpBottomBtn"),
     chatInput: document.getElementById("chatInput"),
     chatComposerBox: document.getElementById("chatComposerBox"),
     chatImgStrip: document.getElementById("chatImgStrip"),
@@ -104,14 +109,15 @@
   };
 
   const HEADINGS = {
-    squad: "Escuadrón · 6 Unidades",
-    focus: "Foco Split · Agente, Diff & App Preview",
-    mission: "Broadcast & Equipo",
-    kanban: "Kanban DAG & Pipeline",
-    docs: "Docs & Memoria Compartida",
-    chat: "Chat Estudio · Odysseus+",
-    compare: "Comparador & Diffs en Vivo",
-    supervisor: "Supervisor, Temas & MCP",
+    chat: "Chat Estudio",
+    squad: "Escuadrón",
+    focus: "Foco Split",
+    missions: "Misiones",
+    mission: "Misiones",
+    kanban: "Misiones",
+    compare: "Misiones",
+    docs: "Memoria",
+    supervisor: "Ajustes",
   };
 
   let toastTimer = null;
@@ -253,13 +259,25 @@
       .map((s) => {
         const st = s.runtime?.status || "idle";
         const dm = resolveDisplayModel(s);
+        const q = s.quota || {};
+        let rightText = q.unlimited ? "∞" : q.available ? `${Math.round(q.primary_free ?? 0)}%` : statusLabel(st);
+        let rightCls = "roster-meta mono-num";
+        if (st === "running") {
+          rightText = "Activo";
+          rightCls += " is-running";
+        } else if (s.reserved) {
+          rightText = q.available ? `${Math.round(q.primary_free ?? 0)}%` : "Reserva";
+          rightCls += " is-low";
+        } else if (q.available && !q.unlimited && Number(q.primary_free ?? 100) < 20) {
+          rightCls += " is-low";
+        }
         return `
-          <button class="roster-item" type="button" data-jump-slot="${s.id}" title="${escapeHtml(dm.name)} · ${escapeHtml(effortLabel(dm.effort))}">
+          <button class="roster-item" type="button" data-jump-slot="${s.id}" title="${escapeHtml(s.code)} · ${escapeHtml(dm.name)} (${escapeHtml(effortLabel(dm.effort))})">
             <span class="roster-left">
               <span class="slot-dot" style="background:${escapeHtml(s.accent)}"></span>
-              <span class="roster-name">${escapeHtml(s.code)} · ${escapeHtml(dm.name)}</span>
+              <span class="roster-name">${escapeHtml(s.name)}</span>
             </span>
-            <span class="status-pill status-${escapeHtml(st)}">${escapeHtml(s.reserved && st === "idle" ? "Reserva" : statusLabel(st))}</span>
+            <span class="${rightCls}">${escapeHtml(rightText)}</span>
           </button>`;
       })
       .join("");
@@ -308,6 +326,7 @@
     if (!state.data) return;
     const defCwd = state.data.config?.default_cwd || "";
     if (!els.defaultCwdInput.value) els.defaultCwdInput.value = defCwd;
+    if (els.projectCwdPreview) els.projectCwdPreview.textContent = defCwd || "~";
     if (!els.missionCwd.value) els.missionCwd.value = defCwd;
     if (!els.pipeCwd.value) els.pipeCwd.value = defCwd;
     if (els.qualityGatesInput && !els.qualityGatesInput.dataset.loaded) {
@@ -322,21 +341,31 @@
         const logged = Boolean(rt.auth?.logged_in);
         const isRunning = st === "running";
         const dm = resolveDisplayModel(s);
-        const rec = s.recommended || {};
         const totals = s.totals || { runs: 0, input_tokens: 0, output_tokens: 0 };
         const totText = totals.runs
-          ? `${totals.runs} corridas · ${(totals.input_tokens + totals.output_tokens).toLocaleString()} tok acum.`
-          : `Perfil: slot-${s.id}`;
-        const noteText = rt.routing_reason || rec.reason || "Listo para enrutamiento automático.";
+          ? `${totals.runs} corridas · ${(totals.input_tokens + totals.output_tokens).toLocaleString()} tok`
+          : `Sin corridas`;
         const canResume = Boolean(rt.thread_id);
+        const hasLogs = isRunning || (Array.isArray(rt.events) && rt.events.length > 0);
         const q = s.quota || {};
         const qFree = q.unlimited ? 100 : (q.available ? Number(q.primary_free ?? 100) : null);
         const qClass = qFree === null ? "quota-ok" : (qFree >= 50 ? "quota-ok" : (qFree >= 20 ? "quota-warn" : "quota-low"));
+        const dotCls =
+          st === "running"
+            ? "is-running"
+            : st === "error" || st === "stopped"
+              ? "is-error"
+              : s.reserved
+                ? "is-warn"
+                : logged
+                  ? "is-ok"
+                  : "is-warn";
+        const statusText = s.reserved && !isRunning ? "Reserva" : !logged ? "Sin login" : statusLabel(st);
         const quotaHtml = q.available
           ? `<div class="quota-bar-wrap">
               <div class="quota-bar-meta mono-num">
-                <span>${q.unlimited ? "Cuota Local · Ilimitada" : `Cuota 5h libre: <strong>${Math.round(qFree)}%</strong>`}</span>
-                <span>${q.unlimited ? "$0 · GPU" : `7d libre: ${Math.round(q.secondary_free ?? 0)}%`}</span>
+                <span>${q.unlimited ? "Cuota local ilimitada" : `5h libre: <strong>${Math.round(qFree)}%</strong>`}</span>
+                <span>${q.unlimited ? "$0 · GPU" : `7d: ${Math.round(q.secondary_free ?? 0)}%`}</span>
               </div>
               <div class="quota-bar-track"><div class="quota-bar-fill ${qClass}" style="width:${Math.max(4, Math.min(100, qFree ?? 0))}%"></div></div>
             </div>`
@@ -344,50 +373,31 @@
 
         return `
           <article class="slot-card" data-slot="${s.id}">
-            <div class="slot-accent-bar" style="background:${escapeHtml(s.accent)}"></div>
             <div class="slot-head">
               <div class="slot-head-left">
-                <div class="agent-avatar" style="color:${escapeHtml(s.accent)};background:${escapeHtml(s.accent)}1f;">${AVATARS[s.id] || `U${s.id}`}</div>
+                <div class="agent-avatar" style="color:${escapeHtml(s.accent)};background:${escapeHtml(s.accent)}1a;">${AVATARS[s.id] || `U${s.id}`}</div>
                 <div class="slot-id-group">
-                  <div class="slot-code-row" style="flex-wrap:wrap;">
-                    <span class="slot-code mono-num" style="color:${escapeHtml(s.accent)}">${escapeHtml(s.code)} · @${escapeHtml(s.handle || `unit${s.id}`)}</span>
-                    <span class="status-pill status-${escapeHtml(st)}">${escapeHtml(statusLabel(st))}</span>
-                    <span class="model-pill mono-num">
-                      ${dm.isAuto ? "Auto · " : ""}${escapeHtml(dm.name)} · ${escapeHtml(effortLabel(dm.effort))}
+                  <div class="slot-code-row">
+                    <h3 class="slot-name">${escapeHtml(s.name)}</h3>
+                    <span class="slot-status-inline">
+                      <span class="slot-status-dot ${dotCls}" aria-hidden="true"></span>
+                      ${escapeHtml(statusText)}
                     </span>
-                    ${s.reserved ? `<span class="reserve-pill">Reserva · Baja cuota</span>` : ""}
-                    ${rt.worktree_branch ? `<span class="status-pill status-idle">${escapeHtml(rt.worktree_branch)}</span>` : ""}
                   </div>
-                  <h3 class="slot-name">${escapeHtml(s.name)}</h3>
-                  <p class="slot-role">${escapeHtml(s.role)}</p>
+                  <p class="slot-role mono-num">${escapeHtml(s.code)} · @${escapeHtml(s.handle || `unit${s.id}`)} · ${escapeHtml(s.role)}</p>
                 </div>
               </div>
-              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                <span class="auth-badge ${logged ? "auth-ok" : "auth-missing"}" title="${escapeHtml(rt.auth?.detail || "")}">
-                  ${logged ? "Conectada" : "Sin login"}
-                </span>
-                <button class="btn btn-sm" type="button" data-focus-slot="${s.id}">Foco Split</button>
-                <button class="btn btn-sm btn-ghost" type="button" data-toggle-reserve="${s.id}" data-reserved="${s.reserved ? "1" : "0"}">
-                  ${s.reserved ? "Activar" : "Reservar"}
-                </button>
-                <button class="btn btn-sm btn-ghost" type="button" data-login-slot="${s.id}">Login</button>
+              <div class="slot-head-actions">
+                ${!logged ? `<button class="btn btn-sm" type="button" data-login-slot="${s.id}">Login</button>` : ""}
+                <button class="btn btn-sm btn-ghost" type="button" data-focus-slot="${s.id}">Foco</button>
               </div>
             </div>
 
             ${quotaHtml}
 
-            <div class="supervisor-note">
-              <span><strong>Criterio:</strong> ${escapeHtml(noteText)}</span>
-              ${
-                s.model
-                  ? `<button class="btn btn-sm btn-ghost" type="button" data-auto-slot="${s.id}" style="padding:3px 8px;font-size:11px;">Volver a Auto</button>`
-                  : `<span class="mono-num" style="font-size:11px;color:var(--text-muted);">${(s.available_models || []).length} modelos</span>`
-              }
-            </div>
-
-            <div class="slot-controls-row">
+            <div class="slot-controls-compact">
               <label class="field">
-                <span class="field-label">Modelo de la cuenta</span>
+                <span class="field-label">Modelo</span>
                 <select class="field-select" data-field="model" data-slot-id="${s.id}">
                   ${buildModelOptions(s)}
                 </select>
@@ -398,21 +408,14 @@
                   ${buildEffortOptions(s)}
                 </select>
               </label>
-              <label class="field">
-                <span class="field-label">Sandbox</span>
-                <select class="field-select" data-field="sandbox" data-slot-id="${s.id}">
-                  <option value="workspace-write" ${s.sandbox === "workspace-write" ? "selected" : ""}>workspace-write</option>
-                  <option value="read-only" ${s.sandbox === "read-only" ? "selected" : ""}>read-only</option>
-                </select>
-              </label>
               <button class="btn btn-sm" type="button" data-save-slot="${s.id}">Aplicar</button>
             </div>
 
             <div class="slot-prompt-bar">
-              <input class="field-input" type="text" data-prompt-slot="${s.id}" placeholder="Instrucción directa a ${escapeHtml(s.name)}...">
+              <input class="field-input" type="text" data-prompt-slot="${s.id}" placeholder="Instrucción directa a ${escapeHtml(s.name)}">
               ${
                 canResume
-                  ? `<label style="display:inline-flex;align-items:center;gap:5px;font-size:11px;white-space:nowrap;cursor:pointer;" title="Continuar sesión anterior (${escapeHtml(rt.thread_id)})">
+                  ? `<label class="chat-opt-check" title="Continuar sesión anterior (${escapeHtml(rt.thread_id)})">
                       <input type="checkbox" data-resume-slot="${s.id}"> Hilo
                     </label>`
                   : ""
@@ -424,14 +427,32 @@
               }
             </div>
 
-            <div class="slot-console" data-console-slot="${s.id}">
-              ${renderConsoleLines(rt.events)}
+            <div class="slot-console ${hasLogs ? "" : "slot-console-empty"}" data-console-slot="${s.id}">
+              ${hasLogs ? renderConsoleLines(rt.events) : ""}
             </div>
 
-            <div class="slot-footer mono-num">
-              <span>${totText}</span>
-              <span>${rt.exit_code !== null && rt.exit_code !== undefined ? `Exit ${rt.exit_code}` : ""}</span>
-            </div>
+            <details class="slot-more-details">
+              <summary class="slot-more-summary mono-num">
+                <span>${totText}${rt.worktree_branch ? ` · ${escapeHtml(rt.worktree_branch)}` : ""}</span>
+                <span>Opciones</span>
+              </summary>
+              <div class="slot-more-body">
+                <label class="field slot-more-sandbox">
+                  <span class="field-label">Sandbox</span>
+                  <select class="field-select" data-field="sandbox" data-slot-id="${s.id}">
+                    <option value="workspace-write" ${s.sandbox === "workspace-write" ? "selected" : ""}>workspace-write</option>
+                    <option value="read-only" ${s.sandbox === "read-only" ? "selected" : ""}>read-only</option>
+                  </select>
+                </label>
+                <div class="inline-actions">
+                  ${s.model ? `<button class="btn btn-sm btn-ghost" type="button" data-auto-slot="${s.id}">Auto</button>` : ""}
+                  <button class="btn btn-sm btn-ghost" type="button" data-toggle-reserve="${s.id}" data-reserved="${s.reserved ? "1" : "0"}">
+                    ${s.reserved ? "Activar" : "Reservar"}
+                  </button>
+                  <button class="btn btn-sm btn-ghost" type="button" data-login-slot="${s.id}">Login</button>
+                </div>
+              </div>
+            </details>
           </article>`;
       })
       .join("");
@@ -1522,8 +1543,26 @@
           </article>`
       : "";
 
+    const prevScrollTop = els.chatFeed.scrollTop;
+    const wasVisible = state.view === "chat" && els.chatFeed.clientHeight > 0;
+    const shouldPin = !wasVisible || state.chatPinnedBottom || isChatNearBottom();
+
     els.chatFeed.innerHTML = savedHtml + liveHtml + supTypingHtml;
-    els.chatFeed.scrollTop = els.chatFeed.scrollHeight;
+
+    if (shouldPin) {
+      scrollChatToBottom(true);
+    } else {
+      els.chatFeed.scrollTop = prevScrollTop;
+      updateChatJumpButton();
+    }
+
+    els.chatFeed.querySelectorAll("img").forEach((img) => {
+      if (!img.complete) {
+        img.addEventListener("load", () => {
+          if (state.chatPinnedBottom && state.view === "chat") scrollChatToBottom(false);
+        });
+      }
+    });
 
     els.chatFeed.querySelectorAll("[data-pin-msg]").forEach((b) => {
       b.addEventListener("click", async () => {
@@ -1574,13 +1613,77 @@
     renderHistory();
   }
 
+  function isChatNearBottom() {
+    if (!els.chatFeed || els.chatFeed.clientHeight <= 0) return true;
+    return els.chatFeed.scrollHeight - els.chatFeed.scrollTop - els.chatFeed.clientHeight < 90;
+  }
+
+  function updateChatJumpButton() {
+    if (!els.chatJumpBottomBtn || !els.chatFeed) return;
+    const show = state.view === "chat" && els.chatFeed.scrollHeight > els.chatFeed.clientHeight + 120 && !isChatNearBottom();
+    els.chatJumpBottomBtn.hidden = !show;
+  }
+
+  function scrollChatToBottom(force = false) {
+    if (!els.chatFeed) return;
+    if (!force && !state.chatPinnedBottom) return;
+    state.chatPinnedBottom = true;
+    const snap = () => {
+      if (!els.chatFeed) return;
+      els.chatFeed.scrollTop = els.chatFeed.scrollHeight;
+      updateChatJumpButton();
+    };
+    snap();
+    requestAnimationFrame(() => {
+      snap();
+      requestAnimationFrame(snap);
+    });
+  }
+
+  function switchMissionSubtab(tab) {
+    state.missionSubtab = tab;
+    document.querySelectorAll("[data-mission-subtab]").forEach((b) => b.classList.toggle("is-active", b.dataset.missionSubtab === tab));
+    ["kanban", "broadcast", "compare"].forEach((k) => {
+      const panel = document.getElementById(`subtab-mission-${k}`);
+      if (panel) panel.classList.toggle("is-visible", k === tab);
+    });
+    if (tab === "compare") refreshDiffs();
+  }
+
+  function switchSettingsSubtab(tab) {
+    state.settingsSubtab = tab;
+    document.querySelectorAll("[data-settings-subtab]").forEach((b) => b.classList.toggle("is-active", b.dataset.settingsSubtab === tab));
+    ["identity", "themes", "bridge", "history"].forEach((k) => {
+      const panel = document.getElementById(`subtab-settings-${k}`);
+      if (panel) panel.classList.toggle("is-visible", k === tab);
+    });
+  }
+
   function switchView(view) {
-    state.view = view;
-    els.pageHeading.textContent = HEADINGS[view] || ".eter Swarm";
-    document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("is-active", b.dataset.view === view));
-    document.querySelectorAll(".view-panel").forEach((p) => p.classList.toggle("is-visible", p.id === `view-${view}`));
-    if (view === "compare") refreshDiffs();
-    if (view === "focus") refreshFocusDiff();
+    let target = view;
+    if (view === "kanban") {
+      target = "missions";
+      switchMissionSubtab("kanban");
+    } else if (view === "mission") {
+      target = "missions";
+      switchMissionSubtab("broadcast");
+    } else if (view === "compare") {
+      target = "missions";
+      switchMissionSubtab("compare");
+    }
+    state.view = target;
+    try {
+      if (target !== "focus") localStorage.setItem("eterSwarm.view", target);
+    } catch {}
+    els.pageHeading.textContent = HEADINGS[target] || ".eter Swarm";
+    document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("is-active", b.dataset.view === target));
+    document.querySelectorAll(".view-panel").forEach((p) => p.classList.toggle("is-visible", p.id === `view-${target}`));
+    if (target === "missions" && state.missionSubtab === "compare") refreshDiffs();
+    if (target === "focus") refreshFocusDiff();
+    if (target === "chat") {
+      scrollChatToBottom(true);
+      setTimeout(() => scrollChatToBottom(true), 60);
+    }
   }
 
   function connectWs() {
@@ -1606,7 +1709,7 @@
           renderSquad();
           if (state.view === "chat") renderChat();
           if (state.view === "focus" && state.focusSlotId === msg.slot.slot_id) refreshFocusDiff();
-          if (state.view === "compare") refreshDiffs();
+          if (state.view === "missions" && state.missionSubtab === "compare") refreshDiffs();
         }
       } else if (msg.type === "slot_event" && state.data) {
         const slot = state.data.slots.find((s) => s.id === msg.slot_id);
@@ -1629,7 +1732,7 @@
                   .map((e) => e.text || "")
                   .join("");
                 liveBody.innerHTML = allTxt ? renderMarkdown(allTxt) : "<p>Pensando...</p>";
-                if (els.chatFeed) els.chatFeed.scrollTop = els.chatFeed.scrollHeight;
+                if (state.chatPinnedBottom) scrollChatToBottom(false);
               }
             }
           }
@@ -1638,6 +1741,7 @@
             targets.push(document.getElementById("focusStreamBox"));
           }
           targets.filter(Boolean).forEach((box) => {
+            box.classList.remove("slot-console-empty");
             const line = document.createElement("div");
             line.className = `log-line kind-${msg.event.kind || "event"}`;
             line.textContent = msg.event.text || "";
@@ -1651,6 +1755,23 @@
 
   // Static listeners
   document.querySelectorAll(".nav-btn").forEach((b) => b.addEventListener("click", () => switchView(b.dataset.view)));
+  document.querySelectorAll("[data-mission-subtab]").forEach((b) =>
+    b.addEventListener("click", () => switchMissionSubtab(b.dataset.missionSubtab))
+  );
+  document.querySelectorAll("[data-settings-subtab]").forEach((b) =>
+    b.addEventListener("click", () => switchSettingsSubtab(b.dataset.settingsSubtab))
+  );
+  if (els.chatFeed) {
+    els.chatFeed.addEventListener("scroll", () => {
+      state.chatPinnedBottom = isChatNearBottom();
+      updateChatJumpButton();
+    });
+  }
+  if (els.chatJumpBottomBtn) {
+    els.chatJumpBottomBtn.addEventListener("click", () => {
+      scrollChatToBottom(true);
+    });
+  }
   document.querySelectorAll(".mode-btn").forEach((b) => {
     b.addEventListener("click", () => {
       state.missionMode = b.dataset.mode;
@@ -1999,6 +2120,7 @@
     const images = state.chatImages.map((i) => i.path);
     els.chatInput.value = "";
     state.chatImages = [];
+    state.chatPinnedBottom = true;
     renderChatImgStrip();
     autoResizeChatInput();
     try {
@@ -2270,6 +2392,21 @@
       showToast(err.message);
     }
   });
+
+  // Restore view from ?view= query param or last active localStorage view
+  (() => {
+    const qp = new URLSearchParams(location.search).get("view");
+    const saved = (() => {
+      try {
+        return localStorage.getItem("eterSwarm.view");
+      } catch {
+        return null;
+      }
+    })();
+    const valid = new Set(["chat", "squad", "missions", "docs", "supervisor"]);
+    const initial = valid.has(qp) ? qp : valid.has(saved) ? saved : "chat";
+    switchView(initial);
+  })();
 
   connectWs();
 })();

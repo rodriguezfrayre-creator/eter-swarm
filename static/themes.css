@@ -19,69 +19,69 @@
   --font-display: "Sekai Sans", "Chakra Petch", sans-serif;
   --font-mono: "JetBrainsMono Nerd Font", "JetBrains Mono", monospace;
 
-  --bg-canvas: #201823;
-  --bg-surface: rgba(37, 30, 43, 0.94);
-  --bg-elevated: rgba(56, 37, 59, 0.94);
-  --bg-inset: #211926;
-  --bg-hover: #493047;
+  --bg-canvas: #1c1520;
+  --bg-surface: rgba(31, 24, 36, 0.94);
+  --bg-elevated: rgba(45, 34, 52, 0.95);
+  --bg-inset: #19131e;
+  --bg-hover: #3d2c44;
 
-  --text-primary: #f7edf6;
-  --text-secondary: #d7c3d5;
-  --text-muted: #b8a5b7;
+  --text-primary: #f5ebf4;
+  --text-secondary: #cbb8cb;
+  --text-muted: #9b889c;
 
-  --border-hairline: #77516f;
-  --border-strong: #a87998;
+  --border-hairline: rgba(245, 235, 244, 0.10);
+  --border-strong: rgba(245, 235, 244, 0.20);
 
   --accent: #f3a5e4;
-  --accent-ink: #4a1b47;
-  --accent-soft: rgba(243, 165, 228, 0.18);
-  --accent-2: #ffd3f4;
-  --accent-2-soft: rgba(255, 211, 244, 0.16);
+  --accent-ink: #381336;
+  --accent-soft: rgba(243, 165, 228, 0.15);
+  --accent-2: #f8cef0;
+  --accent-2-soft: rgba(248, 206, 240, 0.12);
 
-  --cream-bg: #fff7f2;
-  --cream-panel: #fffaf7;
-  --cream-soft: #f6e9f1;
-  --cream-ink: #54244f;
-  --cream-muted: #76516c;
-  --cream-border: #925783;
-  --cream-accent: #6b3561;
+  --cream-bg: #fcf6f1;
+  --cream-panel: #fffaf6;
+  --cream-soft: #f3e6ef;
+  --cream-ink: #471f43;
+  --cream-muted: #705069;
+  --cream-border: rgba(112, 68, 102, 0.28);
+  --cream-accent: #63315b;
 
-  --ok: #7ce8bd;
-  --ok-soft: rgba(124, 232, 189, 0.16);
-  --warn: #ffd28a;
-  --warn-soft: rgba(255, 210, 138, 0.17);
-  --danger: #ff8fa8;
-  --danger-soft: rgba(255, 143, 168, 0.18);
+  --ok: #70ddb2;
+  --ok-soft: rgba(112, 221, 178, 0.14);
+  --warn: #f0c27b;
+  --warn-soft: rgba(240, 194, 123, 0.14);
+  --danger: #f58a9f;
+  --danger-soft: rgba(245, 138, 159, 0.14);
 
   --grid-line: transparent;
-  --radius-panel: 22px;
-  --radius-control: 14px;
+  --radius-panel: 16px;
+  --radius-control: 9px;
 }
 
-/* Fondo wallpaper + velo ciruela + widgets crema + detalles HSR de Odysseus */
+/* Fondo wallpaper + velo ciruela calmado + widgets crema de Odysseus */
 [data-theme="sekai-eter"] body {
   font-family: var(--font-ui);
-  font-size: 14px;
-  background: #201823 url("/static/assets/sekai/wallpaper.jpg") center / cover fixed;
+  font-size: 13.5px;
+  background: #1c1520 url("/static/assets/sekai/wallpaper.jpg") center / cover fixed;
 }
 
 [data-theme="sekai-eter"] body::before {
   content: "";
   position: fixed;
   inset: 0;
-  background: rgba(24, 16, 28, var(--scrim-opacity, 0.66));
+  background: rgba(20, 14, 24, var(--scrim-opacity, 0.74));
   pointer-events: none;
   z-index: -1;
 }
 
-/* Burbujas de usuario HSR exactas de tu Odysseus en Chat Estudio */
+/* Burbujas de usuario HSR de Odysseus en Chat Estudio */
 [data-theme="sekai-eter"] .chat-bubble.is-user {
-  background: #4d247b;
-  border: 2px solid #c291dd;
-  border-radius: 34px 40px 20px 34px;
-  box-shadow: inset 0 0 0 3px #6d4195;
-  padding: 32px 24px 36px;
-  color: #fff5ff;
+  background: #48236f;
+  border: 1px solid rgba(212, 168, 232, 0.45);
+  border-radius: 22px 22px 8px 22px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  padding: 28px 22px 30px;
+  color: #fff6ff;
 }
 
 [data-theme="sekai-eter"] .chat-bubble.is-user::before,
@@ -91,223 +91,230 @@
   pointer-events: none;
   background-repeat: no-repeat;
   background-size: contain;
+  opacity: 0.72;
 }
 
 [data-theme="sekai-eter"] .chat-bubble.is-user::before {
-  top: 4px;
+  top: 5px;
   left: 16px;
-  width: 60px;
-  height: 28px;
+  width: 42px;
+  height: 18px;
   background-image: url("/static/assets/sekai/bubble-orb.svg");
 }
 
 [data-theme="sekai-eter"] .chat-bubble.is-user::after {
   bottom: 4px;
-  right: 10px;
-  width: 104px;
-  height: 36px;
+  right: 12px;
+  width: 80px;
+  height: 24px;
   background-image: url("/static/assets/sekai/bubble-orbit.svg");
 }
 
 [data-theme="sekai-eter"] .rail {
-  background: rgba(31, 23, 35, 0.94);
-  border: 1px solid #77516f;
-  border-radius: 24px;
+  background: rgba(26, 20, 31, 0.94);
+  border: 1px solid var(--border-hairline);
+  border-radius: 16px;
   margin: 12px 0 12px 12px;
   height: calc(100vh - 24px);
   top: 12px;
-  box-shadow: 0 12px 32px rgba(16, 11, 24, 0.28);
 }
 
 [data-theme="sekai-eter"] .brand-mark {
   background: transparent;
-  width: 40px;
-  height: 40px;
+  width: 32px;
+  height: 32px;
   padding: 0;
 }
 
 [data-theme="sekai-eter"] .brand-title {
-  font-weight: 900;
-  font-size: 21px;
-  letter-spacing: -0.03em;
-  color: #ffdcf4;
+  font-weight: 700;
+  font-size: 16px;
+  letter-spacing: -0.02em;
+  color: #f9dff4;
 }
 
 [data-theme="sekai-eter"] .nav-btn {
-  border-radius: 14px;
-  color: #f1dfed;
-  font-weight: 550;
+  border-radius: 10px;
+  color: var(--text-secondary);
+  font-weight: 500;
 }
 
 [data-theme="sekai-eter"] .nav-btn:hover {
-  background: #493047;
-  border-color: #9c6c90;
-  color: #fff2fc;
+  background: rgba(243, 165, 228, 0.08);
+  border-color: transparent;
+  color: var(--text-primary);
 }
 
 [data-theme="sekai-eter"] .nav-btn.is-active {
-  background: #edbce1;
-  border-color: #f8d9ef;
-  color: #51234c;
-  font-weight: 750;
+  background: rgba(243, 165, 228, 0.16);
+  border-color: rgba(243, 165, 228, 0.28);
+  color: #fde8f8;
+  font-weight: 600;
 }
 
 [data-theme="sekai-eter"] .nav-btn.is-active .icon {
-  color: #51234c;
+  color: var(--accent);
 }
 
 [data-theme="sekai-eter"] .topbar {
-  background: rgba(48, 32, 56, 0.92);
-  border: 1px solid #a16b91;
-  border-radius: 20px;
-  margin: 12px 24px 0;
+  background: rgba(31, 23, 37, 0.92);
+  border: 1px solid var(--border-hairline);
+  border-radius: 14px;
+  margin: 12px 20px 0;
   top: 12px;
-  box-shadow: 0 8px 24px rgba(16, 11, 24, 0.24);
 }
 
 [data-theme="sekai-eter"] .page-heading {
-  color: #ffd7f2;
-  font-weight: 850;
-  letter-spacing: -0.025em;
+  color: #f8dff3;
+  font-weight: 600;
+  letter-spacing: -0.015em;
 }
 
 [data-theme="sekai-eter"] .slot-card {
-  background: rgba(37, 30, 43, 0.94);
-  border: 1px solid #8d658b;
-  border-radius: 10px 24px 24px 24px;
-  box-shadow: 0 10px 28px rgba(16, 11, 24, 0.24);
+  background: rgba(31, 24, 37, 0.94);
+  border: 1px solid var(--border-hairline);
+  border-radius: 14px;
 }
 
-/* Tarjeta líder UNIT-01 con la firma morada + órbita HSR de tu Odysseus */
+/* Tarjeta líder UNIT-01: acento ciruela sutil + firma órbita HSR */
 [data-theme="sekai-eter"] .slot-card[data-slot="1"] {
-  background: rgba(77, 36, 123, 0.92);
-  border: 2px solid #c291dd;
-  border-radius: 28px 34px 20px 28px;
-  box-shadow: inset 0 0 0 3px #6d4195, 0 12px 32px rgba(16, 11, 24, 0.34);
+  background: rgba(54, 32, 74, 0.94);
+  border: 1px solid rgba(206, 158, 228, 0.34);
+  border-radius: 16px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
 }
 
 [data-theme="sekai-eter"] .slot-card[data-slot="1"]::after {
   content: "";
   position: absolute;
-  bottom: 6px;
-  right: 12px;
-  width: 112px;
-  height: 40px;
+  top: 12px;
+  right: 78px;
+  width: 84px;
+  height: 28px;
   background: url("/static/assets/sekai/bubble-orbit.svg") no-repeat center / contain;
   pointer-events: none;
-  opacity: 0.72;
+  opacity: 0.42;
 }
 
 [data-theme="sekai-eter"] .slot-card[data-slot="1"] .slot-role,
 [data-theme="sekai-eter"] .slot-card[data-slot="1"] .field-label {
-  color: #edd2f4;
+  color: #dcc2e4;
 }
 
-/* Superficie CREMA con tinta ciruela para compositores y panel de ruta (igual que Odysseus) */
+/* Superficie CREMA con tinta ciruela para compositores y editores (sin halo neón) */
 [data-theme="sekai-eter"] .cream-panel {
   background: var(--cream-bg);
   color: var(--cream-ink);
-  border: 2px solid var(--cream-border);
-  border-radius: 26px 26px 18px 26px;
-  box-shadow: 0 12px 34px rgba(19, 10, 25, 0.32), 0 0 0 4px rgba(216, 153, 194, 0.2);
+  border: 1px solid var(--cream-border);
+  border-radius: 16px;
+  box-shadow: 0 8px 24px rgba(14, 8, 20, 0.24);
 }
 
 [data-theme="sekai-eter"] .cream-panel .panel-title,
 [data-theme="sekai-eter"] .cream-panel strong {
-  color: #5f2759;
-  font-weight: 850;
-  letter-spacing: -0.025em;
+  color: #4f214b;
+  font-weight: 600;
+  letter-spacing: -0.015em;
 }
 
 [data-theme="sekai-eter"] .cream-panel .field-label {
   color: var(--cream-muted);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 [data-theme="sekai-eter"] .cream-panel .field-input,
 [data-theme="sekai-eter"] .cream-panel .field-select,
 [data-theme="sekai-eter"] .cream-panel .field-textarea {
-  background: #fffdfb;
+  background: #ffffff;
   color: var(--cream-ink);
-  border: 1px solid #a27599;
-  border-radius: 13px;
+  border: 1px solid rgba(112, 68, 102, 0.26);
+  border-radius: 9px;
 }
 
 [data-theme="sekai-eter"] .cream-panel .field-input::placeholder,
 [data-theme="sekai-eter"] .cream-panel .field-textarea::placeholder {
-  color: #80647b;
+  color: #846a7f;
 }
 
 [data-theme="sekai-eter"] .cream-panel .toggle-row {
   background: var(--cream-soft);
-  border-color: #c496b8;
+  border-color: rgba(112, 68, 102, 0.22);
   color: var(--cream-ink);
 }
 
-[data-theme="sekai-eter"] .cream-panel .mode-switch {
-  background: #f2deeb;
-  border-color: #bf91b2;
-  border-radius: 14px;
+[data-theme="sekai-eter"] .cream-panel .identity-unit-row {
+  background: var(--cream-soft);
+  border-color: rgba(112, 68, 102, 0.20);
 }
 
-[data-theme="sekai-eter"] .cream-panel .mode-btn {
-  color: #704264;
+[data-theme="sekai-eter"] .cream-panel .identity-unit-row strong {
+  color: var(--cream-ink) !important;
+}
+
+[data-theme="sekai-eter"] .cream-panel .mode-switch {
+  background: #f0dfea;
+  border-color: rgba(112, 68, 102, 0.22);
   border-radius: 10px;
 }
 
+[data-theme="sekai-eter"] .cream-panel .mode-btn {
+  color: #6b4162;
+  border-radius: 7px;
+}
+
 [data-theme="sekai-eter"] .cream-panel .mode-btn.is-active {
-  background: #6b3561;
-  color: #fff5fb;
+  background: #63315b;
+  color: #fff6fc;
 }
 
 [data-theme="sekai-eter"] .cream-panel .slot-chip {
   background: #fffaf7;
-  border-color: #b183a4;
-  color: #66315f;
+  border-color: rgba(112, 68, 102, 0.26);
+  color: #5a2b54;
 }
 
 [data-theme="sekai-eter"] .cream-panel .slot-chip.is-selected {
-  background: #edbce1;
+  background: #ebd0e5;
   border-color: #783b70;
-  color: #51234c;
+  color: #461e42;
 }
 
 [data-theme="sekai-eter"] .cream-panel .btn {
   background: #fffafa;
-  color: #66315f;
-  border-color: #a7729c;
-  border-radius: 14px;
+  color: #592952;
+  border-color: rgba(112, 68, 102, 0.28);
+  border-radius: 9px;
 }
 
 [data-theme="sekai-eter"] .cream-panel .btn:hover {
-  background: #f6d7ec;
+  background: #f4ddec;
 }
 
 [data-theme="sekai-eter"] .cream-panel .btn-primary {
-  background: #6b3561;
-  color: #fff5fb;
-  border-color: #6b3561;
-  border-radius: 16px 16px 9px 16px;
+  background: #63315b;
+  color: #fff6fc;
+  border-color: #63315b;
+  border-radius: 9px;
 }
 
 [data-theme="sekai-eter"] .cream-panel .btn-primary:hover {
-  background: #854676;
+  background: #773d6d;
 }
 
 [data-theme="sekai-eter"] .slot-console,
 [data-theme="sekai-eter"] .diff-viewer,
 [data-theme="sekai-eter"] .code-block {
   font-family: var(--font-mono);
-  background: #211926;
-  border-color: #75516e;
-  border-radius: 14px;
+  background: #19131e;
+  border-color: var(--border-hairline);
+  border-radius: 10px;
 }
 
 [data-theme="sekai-eter"] .btn-primary {
-  background: #f1a6df;
-  color: #4c1e48;
-  border-color: #f7c4ef;
-  border-radius: 15px 15px 8px 15px;
+  background: #f0a4e0;
+  color: #3a1436;
+  border-color: transparent;
+  border-radius: 9px;
 }
 
 [data-theme="sekai-eter"] ::selection {

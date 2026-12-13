@@ -65,18 +65,18 @@ textarea {
 /* Shell Layout */
 .app-shell {
   display: grid;
-  grid-template-columns: 248px minmax(0, 1fr);
+  grid-template-columns: 232px minmax(0, 1fr);
   min-height: 100vh;
 }
 
-/* Left Rail */
+/* Left Rail — strict 4px spacing scale, single-line 36px nav rows */
 .rail {
   background: var(--bg-surface);
   border-right: 1px solid var(--border-hairline);
-  padding: 20px 16px;
+  padding: 16px 12px;
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 20px;
   position: sticky;
   top: 0;
   height: 100vh;
@@ -86,45 +86,59 @@ textarea {
 .brand-block {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding-bottom: 16px;
+  gap: 10px;
+  padding: 0 4px 14px;
   border-bottom: 1px solid var(--border-hairline);
 }
 
+.brand-logo-img {
+  display: block;
+  width: 32px;
+  height: 32px;
+}
+
+.brand-copy {
+  min-width: 0;
+}
+
 .brand-mark {
-  width: 36px;
-  height: 36px;
+  width: 32px;
+  height: 32px;
   border-radius: var(--radius-control);
   background: var(--accent);
   color: var(--accent-ink);
   display: grid;
   place-items: center;
   font-family: "Chakra Petch", "JetBrainsMono Nerd Font", sans-serif;
-  font-weight: 700;
-  font-size: 16px;
-  letter-spacing: -0.02em;
+  font-weight: 600;
+  font-size: 15px;
   flex-shrink: 0;
 }
 
 .brand-title {
   font-family: "Chakra Petch", "JetBrainsMono Nerd Font", sans-serif;
-  font-size: 17px;
-  font-weight: 700;
-  letter-spacing: 0.01em;
+  font-size: 16px;
+  font-weight: 600;
   margin: 0;
-  line-height: 1.1;
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .brand-sub {
-  margin: 3px 0 0;
+  margin: 2px 0 0;
   font-size: 11px;
   color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .nav-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
 }
 
 .nav-btn {
@@ -132,13 +146,15 @@ textarea {
   align-items: center;
   gap: 10px;
   width: 100%;
-  padding: 10px 12px;
+  height: 36px;
+  padding: 0 10px;
   border: 1px solid transparent;
   border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
   text-align: left;
+  white-space: nowrap;
   transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
 }
 
@@ -158,17 +174,23 @@ textarea {
   color: var(--accent);
 }
 
+.rail-roster-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
 .rail-section-label {
   font-size: 11px;
   color: var(--text-muted);
-  margin: 0 0 8px 4px;
-  font-weight: 600;
+  margin: 4px 0 4px 10px;
+  font-weight: 500;
 }
 
 .mini-roster {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 2px;
 }
 
 .roster-item {
@@ -176,18 +198,18 @@ textarea {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 10px;
-  border-radius: var(--radius-control);
-  background: var(--bg-inset);
-  border: 1px solid var(--border-hairline);
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: transparent;
+  border: 1px solid transparent;
   cursor: pointer;
   width: 100%;
   text-align: left;
-  transition: border-color 120ms ease, background 120ms ease;
+  transition: background 120ms ease, color 120ms ease;
 }
 
 .roster-item:hover {
-  border-color: var(--border-strong);
   background: var(--bg-elevated);
 }
 
@@ -199,17 +221,38 @@ textarea {
 }
 
 .slot-dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 999px;
   flex-shrink: 0;
 }
 
 .roster-name {
-  font-size: 12px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.roster-item:hover .roster-name {
+  color: var(--text-primary);
+}
+
+.roster-meta {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.roster-meta.is-running {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.roster-meta.is-low {
+  color: var(--warn);
 }
 
 .status-pill {
@@ -1669,6 +1712,470 @@ textarea {
 .toast.is-open {
   opacity: 1;
   transform: translateY(0);
+}
+
+/* ==========================================================================
+   v4.0 Unslop Studio Craft Additions
+   ========================================================================== */
+.content {
+  padding: 16px 20px 24px;
+  gap: 16px;
+}
+
+.topbar {
+  padding: 10px 16px;
+  gap: 12px;
+}
+
+.topbar-project-select {
+  width: auto;
+  min-width: 156px;
+  max-width: 220px;
+}
+
+.telemetry-sep {
+  color: var(--text-muted);
+  opacity: 0.45;
+}
+
+/* Collapsible Project Bar in Squad */
+.project-bar {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: 12px;
+  padding: 10px 14px;
+}
+
+.project-bar-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.project-bar-summary::-webkit-details-marker {
+  display: none;
+}
+
+.project-bar-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.project-bar-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.project-bar-path {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.project-bar-hint {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.project-bar-body {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.project-bar-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: end;
+}
+
+.project-bar-toggle {
+  padding: 6px 12px;
+  cursor: pointer;
+}
+
+.project-bar-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.project-bar-foot-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Segmented Subtabs (Misiones & Ajustes) */
+.subtab-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 11px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  align-self: flex-start;
+}
+
+.subtab-btn {
+  height: 30px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 500;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.subtab-btn:hover {
+  color: var(--text-primary);
+}
+
+.subtab-btn.is-active {
+  background: var(--accent-soft);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.subtab-panel {
+  display: none;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.subtab-panel.is-visible {
+  display: flex;
+}
+
+/* De-slopped Quiet Squad Cards */
+.slot-card {
+  padding: 16px;
+  gap: 12px;
+}
+
+.slot-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.slot-status-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.slot-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--text-muted);
+}
+
+.slot-status-dot.is-ok {
+  background: var(--ok);
+}
+
+.slot-status-dot.is-running {
+  background: var(--accent);
+}
+
+.slot-status-dot.is-warn {
+  background: var(--warn);
+}
+
+.slot-status-dot.is-error {
+  background: var(--danger);
+}
+
+.slot-model-meta {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.slot-controls-compact {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.85fr) auto;
+  gap: 8px;
+  align-items: end;
+}
+
+.slot-more-details {
+  border-top: 1px solid var(--border-hairline);
+  padding-top: 8px;
+}
+
+.slot-more-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  cursor: pointer;
+  list-style: none;
+}
+
+.slot-more-summary::-webkit-details-marker {
+  display: none;
+}
+
+.slot-more-summary:hover {
+  color: var(--text-primary);
+}
+
+.slot-more-body {
+  margin-top: 10px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.slot-more-sandbox {
+  min-width: 150px;
+}
+
+.slot-console-empty {
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  display: none;
+}
+
+/* Chat Feed Wrapper + Floating Jump-to-Bottom + Fairy Options Popover */
+.chat-feed-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.chat-jump-btn {
+  position: absolute;
+  right: 18px;
+  bottom: 14px;
+  z-index: 10;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.34);
+  transition: background 120ms ease, transform 120ms ease;
+}
+
+.chat-jump-btn:hover {
+  background: var(--bg-hover);
+  transform: translateY(-1px);
+}
+
+.chat-jump-btn[hidden] {
+  display: none;
+}
+
+.chat-select-auto {
+  width: auto;
+}
+
+.chat-options-menu {
+  position: relative;
+}
+
+.chat-options-menu > summary {
+  list-style: none;
+}
+
+.chat-options-menu > summary::-webkit-details-marker {
+  display: none;
+}
+
+.chat-options-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 30;
+  width: 260px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.38);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.chat-opt-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+/* Clean layout utility classes (replace inline style noise) */
+.panel-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.panel-actions-end {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.panel-actions-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.inline-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.form-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.form-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.stack-8 {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.field-label-block {
+  display: block;
+  margin-bottom: 6px;
+}
+
+.toggle-title {
+  font-weight: 600;
+  font-size: 12.5px;
+}
+
+.toggle-sub {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.info-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+}
+
+.info-heading {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.info-copy {
+  margin: 4px 0 0;
+  line-height: 1.5;
+}
+
+.doc-editor-area {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+
+.quiet-meta {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin: 2px 0 0;
+}
+
+.quiet-count {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.bridge-title {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.bridge-detail {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.full-width {
+  width: 100%;
+}
+
+.color-input {
+  height: 36px;
+  padding: 3px;
+}
+
+.bridge-key-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+  flex-wrap: wrap;
+}
+
+.bridge-key-field {
+  flex: 1;
+  min-width: 220px;
+}
+
+.bridge-model-field {
+  width: 196px;
 }
 
 @media (max-width: 1020px) {
