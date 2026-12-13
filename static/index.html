@@ -7,8 +7,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/themes.css?v=4.1">
-  <link rel="stylesheet" href="/static/styles.css?v=4.1">
+  <link rel="stylesheet" href="/static/themes.css?v=4.2">
+  <link rel="stylesheet" href="/static/styles.css?v=4.2">
 </head>
 <body>
   <div class="app-shell">
@@ -56,6 +56,7 @@
         <label class="field">
           <span class="field-label">Tema</span>
           <select id="themeSelect" class="theme-select" aria-label="Seleccionar tema visual">
+            <option value="ios-liquid-glass">iOS 27 · Liquid Glass</option>
             <option value="sekai-eter">Sekai de Eter</option>
             <option value="sekaipop-zzz">SekaiPop × ZZZ</option>
             <option value="astral-hsr">Astral Express · HSR</option>
@@ -610,7 +611,55 @@ eter-swarm stop --all                                # Detener todas las unidade
     </div>
   </div>
 
+  <dialog id="newProjectDialog" class="new-project-dialog" aria-labelledby="newProjectDialogTitle">
+    <form id="newProjectForm" method="dialog" class="dialog-stack">
+      <div class="panel-head-row">
+        <div>
+          <h3 id="newProjectDialogTitle" class="panel-title">Nuevo proyecto</h3>
+          <p class="quiet-meta">Elige cualquier carpeta existente o escribe una ruta nueva para crearla.</p>
+        </div>
+        <button id="closeProjectDialogBtn" class="btn btn-sm btn-ghost" type="button" aria-label="Cerrar">×</button>
+      </div>
+
+      <label class="field">
+        <span class="field-label">Nombre del proyecto</span>
+        <input id="npNameInput" class="field-input" type="text" placeholder="Ej: Eter Swarm UI, Mi WebApp..." required>
+      </label>
+
+      <label class="field">
+        <span class="field-label">Carpeta / repositorio objetivo</span>
+        <input id="npCwdInput" class="field-input mono-num" type="text" placeholder="/home/eter/..." required>
+      </label>
+
+      <div id="npShortcuts" class="inline-actions"></div>
+
+      <div class="dir-browser">
+        <div class="dir-browser-head">
+          <span id="npBrowserPath" class="quiet-meta mono-num">/home/eter</span>
+          <div class="inline-actions">
+            <label class="chat-opt-check">
+              <input id="npShowHiddenChk" type="checkbox">
+              <span>Ocultas</span>
+            </label>
+            <button id="npUpBtn" class="btn btn-sm btn-ghost" type="button">↑ Subir</button>
+          </div>
+        </div>
+        <div id="npDirList" class="dir-browser-list"></div>
+      </div>
+
+      <label class="chat-opt-check">
+        <input id="npCreateDirChk" type="checkbox" checked>
+        <span>Crear la carpeta automáticamente si todavía no existe</span>
+      </label>
+
+      <div class="panel-actions-end">
+        <button id="cancelProjectDialogBtn" class="btn btn-sm btn-ghost" type="button">Cancelar</button>
+        <button id="submitProjectDialogBtn" class="btn btn-primary" type="submit">Crear proyecto</button>
+      </div>
+    </form>
+  </dialog>
+
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script src="/static/app.js?v=4.1"></script>
+  <script src="/static/app.js?v=4.2"></script>
 </body>
 </html>

@@ -1905,19 +1905,105 @@
     showToast(`Proyecto activo: ${r.active.name}`);
   });
 
+  const newProjectDialog = document.getElementById("newProjectDialog");
+  const npNameInput = document.getElementById("npNameInput");
+  const npCwdInput = document.getElementById("npCwdInput");
+  const npShortcuts = document.getElementById("npShortcuts");
+  const npBrowserPath = document.getElementById("npBrowserPath");
+  const npDirList = document.getElementById("npDirList");
+  const npShowHiddenChk = document.getElementById("npShowHiddenChk");
+  const npUpBtn = document.getElementById("npUpBtn");
+  const npCreateDirChk = document.getElementById("npCreateDirChk");
+  let npParentPath = "";
+
+  async function browseProjectDir(path, syncInput = true) {
+    try {
+      const hidden = npShowHiddenChk && npShowHiddenChk.checked ? "true" : "false";
+      const data = await api(`/api/fs/list?path=${encodeURIComponent(path || "")}&show_hidden=${hidden}`);
+      npParentPath = data.parent || "";
+      if (npBrowserPath) npBrowserPath.textContent = data.current;
+      if (syncInput && npCwdInput) npCwdInput.value = data.current;
+      if (npUpBtn) npUpBtn.disabled = !npParentPath;
+      if (npShortcuts) {
+        npShortcuts.innerHTML = (data.shortcuts || [])
+          .map(
+            (sc) =>
+              `<button class="slot-chip" type="button" data-np-shortcut="${escapeHtml(sc.path)}">${escapeHtml(sc.label)}</button>`
+          )
+          .join("");
+        npShortcuts.querySelectorAll("[data-np-shortcut]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const target = btn.dataset.npShortcut;
+            if (npCwdInput) npCwdInput.value = target;
+            browseProjectDir(target, false);
+          });
+        });
+      }
+      if (npDirList) {
+        if (!data.dirs || !data.dirs.length) {
+          npDirList.innerHTML = `<div class="quiet-meta" style="padding:10px;">Sin subcarpetas visibles aquí. Puedes escribir un nombre nuevo en la ruta arriba para crearla.</div>`;
+        } else {
+          npDirList.innerHTML = data.dirs
+            .map(
+              (d) =>
+                `<button class="dir-row" type="button" data-np-dir="${escapeHtml(d.path)}">
+                  <span>${escapeHtml(d.name)}/</span>
+                  <span class="dir-row-hint">Abrir</span>
+                </button>`
+            )
+            .join("");
+          npDirList.querySelectorAll("[data-np-dir]").forEach((btn) => {
+            btn.addEventListener("click", () => browseProjectDir(btn.dataset.npDir, true));
+          });
+        }
+      }
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
   document.getElementById("newProjectBtn").addEventListener("click", async () => {
-    const name = window.prompt("Nombre del nuevo proyecto:");
-    if (!name || !name.trim()) return;
-    const cwd = window.prompt("Ruta del repositorio/carpeta:", state.data?.active_project?.cwd || "/home/eter");
-    if (!cwd || !cwd.trim()) return;
+    if (!newProjectDialog) return;
+    npNameInput.value = "";
+    npCreateDirChk.checked = true;
+    newProjectDialog.showModal();
+    await browseProjectDir("", true);
+    npNameInput.focus();
+  });
+
+  if (npUpBtn) {
+    npUpBtn.addEventListener("click", () => {
+      if (npParentPath) browseProjectDir(npParentPath, true);
+    });
+  }
+  if (npShowHiddenChk) {
+    npShowHiddenChk.addEventListener("change", () => {
+      browseProjectDir(npBrowserPath?.textContent || "", false);
+    });
+  }
+  const closeNpDialog = () => newProjectDialog && newProjectDialog.close();
+  document.getElementById("closeProjectDialogBtn")?.addEventListener("click", closeNpDialog);
+  document.getElementById("cancelProjectDialogBtn")?.addEventListener("click", closeNpDialog);
+
+  document.getElementById("newProjectForm")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = npNameInput.value.trim();
+    const cwd = npCwdInput.value.trim();
+    if (!name || !cwd) return;
     try {
       const p = await api("/api/projects", {
         method: "POST",
-        body: JSON.stringify({ name: name.trim(), cwd: cwd.trim() }),
+        body: JSON.stringify({
+          name,
+          cwd,
+          create_dir: Boolean(npCreateDirChk && npCreateDirChk.checked),
+        }),
       });
       els.defaultCwdInput.value = p.cwd;
+      if (els.projectCwdPreview) els.projectCwdPreview.textContent = p.cwd;
       els.missionCwd.value = p.cwd;
       els.pipeCwd.value = p.cwd;
+      closeNpDialog();
       showToast(`Proyecto creado: ${p.name}`);
     } catch (err) {
       showToast(err.message);

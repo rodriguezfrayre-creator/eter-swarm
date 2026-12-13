@@ -1789,6 +1789,7 @@ class ProjectCreateReq(BaseModel):
     cwd: str = Field(..., min_length=1)
     quality_gates: list[str] = Field(default_factory=list)
     inject_context: bool = True
+    create_dir: bool = True
 
 
 class ProjectPatchReq(BaseModel):
@@ -1877,8 +1878,58 @@ async def api_projects_list() -> dict[str, Any]:
     return {"active": hub.active_project(), "projects": db.list_projects()}
 
 
+@app.get("/api/fs/list")
+async def api_fs_list(path: str = "", show_hidden: bool = False) -> dict[str, Any]:
+    """Read-only folder browser for picking any project directory."""
+    home = Path.home()
+    raw = (path or "").strip()
+    target = Path(raw).expanduser() if raw else home
+    try:
+        target = target.resolve()
+    except OSError:
+        target = home
+    if not target.exists() or not target.is_dir():
+        target = target.parent if target.parent.exists() and target.parent.is_dir() else home
+
+    dirs: list[dict[str, str]] = []
+    try:
+        entries = sorted(target.iterdir(), key=lambda p: p.name.lower())
+        for p in entries:
+            if not p.is_dir():
+                continue
+            if not show_hidden and p.name.startswith("."):
+                continue
+            dirs.append({"name": p.name, "path": str(p)})
+            if len(dirs) >= 120:
+                break
+    except PermissionError:
+        pass
+
+    shortcuts = [
+        {"label": "Esta app (Swarm)", "path": str(APP_DIR)},
+        {"label": "Home (~)", "path": str(home)},
+        {"label": "Proyectos", "path": str(home / "proyectos")},
+        {"label": "Documents", "path": str(home / "Documents")},
+    ]
+    return {
+        "current": str(target),
+        "parent": str(target.parent) if target.parent != target else "",
+        "dirs": dirs,
+        "shortcuts": shortcuts,
+    }
+
+
 @app.post("/api/projects")
 async def api_projects_create(req: ProjectCreateReq) -> dict[str, Any]:
+    target_path = Path(req.cwd.strip()).expanduser()
+    if target_path.exists() and not target_path.is_dir():
+        raise HTTPException(status_code=400, detail="La ruta indicada es un archivo, no una carpeta")
+    if not target_path.exists() and req.create_dir:
+        try:
+            target_path.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise HTTPException(status_code=400, detail=f"No se pudo crear la carpeta: {exc}") from exc
+
     slug = re.sub(r"[^a-z0-9-]+", "-", req.name.strip().lower()).strip("-") or uuid.uuid4().hex[:6]
     if db.get_project(slug):
         slug = f"{slug}-{uuid.uuid4().hex[:4]}"
@@ -1886,7 +1937,7 @@ async def api_projects_create(req: ProjectCreateReq) -> dict[str, Any]:
         {
             "id": slug,
             "name": req.name.strip(),
-            "cwd": str(Path(req.cwd).expanduser()),
+            "cwd": str(target_path),
             "quality_gates": [g.strip() for g in req.quality_gates if g.strip()],
             "inject_context": req.inject_context,
         }
