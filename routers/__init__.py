@@ -8,6 +8,7 @@ from fastapi import APIRouter, FastAPI
 
 from routers import (
     chat,
+    chat_attachments,
     kanban,
     library,
     pc_tools,
@@ -20,6 +21,7 @@ from routers import (
 
 __all__ = [
     "chat",
+    "chat_attachments",
     "kanban",
     "library",
     "mount_all",
@@ -43,5 +45,5 @@ def _attach_flat(app: FastAPI, srv: Any, router: APIRouter) -> None:
 
 
 def mount_all(app: FastAPI, srv: Any) -> None:
-    for mod in (system, chat, pc_tools, projects, supervisor, library, kanban, slots, ws):
+    for mod in (system, chat, chat_attachments, pc_tools, projects, supervisor, library, kanban, slots, ws):
         _attach_flat(app, srv, mod.build_router(srv))
