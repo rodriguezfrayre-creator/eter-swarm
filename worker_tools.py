@@ -49,7 +49,7 @@ def guidance(cwd: str, network: bool) -> str:
                 "Python y uv. Consulta swarm-check doctor. Respeta el gestor y el entorno del proyecto." + extra)
     return (
         "Este proyecto es el propio Swarm. La página activa parte de static/index.html, static/app.js "
-        "y sus recursos enlazados. static/frontend es un prototipo separado. Para cambios de interfaz "
+        "y sus recursos enlazados. Para cambios de interfaz "
         "edita lo que carga la página real y verifica el resultado con swarm-check ui. "
         "Hay Node, npm, pnpm, TypeScript, Playwright y un entorno Python con pytest y Ruff. "
         + ("Con red autorizada ejecuta también swarm-check browser para el escritorio y el móvil. "
