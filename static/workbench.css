@@ -67,7 +67,6 @@ body .workspace {position:relative}
   .work-tabs {position:absolute;right:var(--studio-gutter);top:13px}
   body:not([data-view="chat"]) .work-tabs {display:none}
   #view-chat .chat-toolbar {min-height:66px;padding-right:calc(var(--studio-gutter) + 315px)}
-  #view-chat #chatStage {font-size:12px;max-width:130px;white-space:normal;text-align:right}
   .studio-chat-actions .btn .icon {width:18px}
   body .rail .nav-btn,body .rail .studio-project {min-height:38px}
   body #studioProjectsList {max-height:31dvh}
@@ -76,11 +75,8 @@ body .workspace {position:relative}
   .work-tabs button {font-size:0;padding:0;width:42px;gap:0}
   #view-chat .chat-toolbar {padding-right:calc(var(--studio-gutter) + 151px);gap:6px}
   #view-chat .studio-chat-actions .btn {font-size:0;gap:0}
-  #view-chat #chatStage {max-width:90px}
 }
 body[data-view="chat"] #view-chat .studio-chat-actions .btn {font-weight:550;gap:5px;color:var(--text-secondary)}
-body #view-chat #chatStage.status-error {color:var(--danger)}
-body #view-chat #chatStage.status-running {color:var(--accent)}
 #view-chat #chatFeed {padding-block:20px 14px;gap:20px;scrollbar-color:var(--border-strong) transparent;}
 #view-chat #chatFeed .chat-empty-state {
   flex-direction:column;align-items:center;justify-content:center;max-width:585px;gap:25px;
@@ -258,8 +254,6 @@ dialog.work-menu {position:fixed;inset:max(57px,env(safe-area-inset-top)) 14px a
  #view-chat .chat-shell {padding-bottom:1px}
  #view-chat .chat-toolbar {display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:0 4px;padding:max(4px,env(safe-area-inset-top)) 6px 4px}
  #view-chat .studio-heading {text-align:center;grid-row:1;grid-column:2}
- #view-chat #chatStage {grid-area:2 / 1 / 3 / -1;text-align:center;font-size:12px;padding-bottom:3px}
- #view-chat #chatStage.status-idle,#view-chat #chatStage.status-done {display:none}
  #chatLeaderName {font-size:12px}
  #view-chat .studio-chat-actions {grid-row:1;grid-column:3;gap:0}
  body[data-view=chat] #view-chat .studio-chat-actions .btn {padding:0;gap:0}
@@ -309,7 +303,6 @@ dialog.work-menu {position:fixed;inset:max(57px,env(safe-area-inset-top)) 14px a
 @media(max-height:440px) and (max-width:760px) {
  .work-tabs {display:none}
  #view-chat #chatFeed {padding-block:6px}
- #view-chat #chatStage {display:none}
 }
 
 @media(max-height:710px) {

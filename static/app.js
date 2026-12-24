@@ -66,8 +66,6 @@
     kanbanBoard: document.getElementById("kanbanBoard"),
     docEditor: document.getElementById("docEditor"),
     injectContextToggle: document.getElementById("injectContextToggle"),
-    brandTitle: document.getElementById("brandTitle"),
-    brandSub: document.getElementById("brandSub"),
     projectCwdPreview: document.getElementById("projectCwdPreview"),
     quotasSummaryGrid: document.getElementById("quotasSummaryGrid"),
     ocModelsTbody: document.getElementById("ocModelsTbody"),
@@ -101,16 +99,6 @@
     libraryDocList: document.getElementById("libraryDocList"),
     libraryFileInput: document.getElementById("libraryFileInput"),
     libraryUploadBtn: document.getElementById("libraryUploadBtn"),
-    brandAppName: document.getElementById("brandAppName"),
-    brandAppSub: document.getElementById("brandAppSub"),
-    brandUserName: document.getElementById("brandUserName"),
-    brandSupName: document.getElementById("brandSupName"),
-    brandSupHandle: document.getElementById("brandSupHandle"),
-    saveBrandingBtn: document.getElementById("saveBrandingBtn"),
-    identityUnitsGrid: document.getElementById("identityUnitsGrid"),
-    geminiApiKeyInput: document.getElementById("geminiApiKeyInput"),
-    geminiModelSelect: document.getElementById("geminiModelSelect"),
-    saveGeminiKeyBtn: document.getElementById("saveGeminiKeyBtn"),
     compareGrid: document.getElementById("compareGrid"),
     focusSlotTabs: document.getElementById("focusSlotTabs"),
     focusSplitContainer: document.getElementById("focusSplitContainer"),
@@ -132,10 +120,12 @@
 
   let toastTimer = null;
   function showToast(msg) {
-    els.toast.textContent = msg;
+    const host = [...document.querySelectorAll("dialog[open]")].at(-1) || document.body;
+    if (els.toast.parentElement !== host) host.append(els.toast);
+    if (els.toast.textContent !== msg || !els.toast.classList.contains("is-open")) els.toast.textContent = msg;
     els.toast.classList.add("is-open");
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => els.toast.classList.remove("is-open"), 3000);
+    toastTimer = setTimeout(() => els.toast.classList.remove("is-open"), 6000);
   }
 
   function escapeHtml(str) {
@@ -155,49 +145,11 @@
     return EFFORT_LABELS[e] || e || "Medio";
   }
 
-  async function api(path, opts = {}) {
-    const res = await fetch(path, {
-      headers: { "Content-Type": "application/json" },
-      ...opts,
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      const detail = Array.isArray(data.detail) ? data.detail.map(item => item.msg).join(" · ") : data.detail;
-      throw Object.assign(new Error(detail || `HTTP ${res.status}`), { status: res.status });
-    }
-    return data;
-  }
+  const api = window.createServerActions({notice:showToast, connected:() =>
+    connected && (state.ws?.readyState == null || state.ws.readyState === 1)});
+  window.bindRemote(api);
 
-  function applyTheme(themeName, eterTheme, customTheme) {
-    const root = document.documentElement;
-    root.setAttribute("data-theme", themeName || "sekai-eter");
-    // Sekai uses the local font. Keep the optional display face for other themes.
-    if (themeName && themeName !== "sekai-eter" && !document.getElementById("alternateFonts")) {
-      const fonts = document.createElement("link");
-      fonts.id = "alternateFonts";
-      fonts.rel = "stylesheet";
-      fonts.href = "https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap";
-      document.querySelector('link[href="/static/sections.css"]').before(fonts);
-    }
-    els.themeSelect.value = themeName || "sekai-eter";
-    if (eterTheme) {
-      root.style.setProperty("--eter-c1", eterTheme.c1 || "#c08cf2");
-      root.style.setProperty("--eter-c2", eterTheme.c2 || "#8ea3ff");
-      root.style.setProperty("--eter-c3", eterTheme.c3 || "#ff75ac");
-    }
-    const ct = customTheme || {};
-    const map = [
-      ["accent", "--accent"],
-      ["accent2", "--accent-2"],
-      ["bgCanvas", "--bg-canvas"],
-      ["radiusPanel", "--radius-panel"],
-      ["scrimOpacity", "--scrim-opacity"],
-    ];
-    map.forEach(([k, cssVar]) => {
-      if (ct[k]) root.style.setProperty(cssVar, k === "radiusPanel" ? `${ct[k]}px` : ct[k]);
-      else root.style.removeProperty(cssVar);
-    });
-  }
+  const applyTheme = window.createThemeApplier(els.themeSelect);
 
   function statusLabel(st) {
     return { idle: "En espera", running: "Activo", done: "Listo", error: "Error", stopped: "Detenido" }[st] || st;
@@ -309,7 +261,10 @@
 
   function syncProjectDefaults() {
     const defCwd = state.data.config?.default_cwd || "";
-    if (!els.defaultCwdInput.value) els.defaultCwdInput.value = defCwd;
+    if (!els.defaultCwdInput.dataset.loaded) {
+      els.defaultCwdInput.value = defCwd;
+      els.defaultCwdInput.dataset.loaded = "1";
+    }
     if (els.projectCwdPreview) els.projectCwdPreview.textContent = defCwd || "~";
     if (els.qualityGatesInput && !els.qualityGatesInput.dataset.loaded) {
       els.qualityGatesInput.value = (state.data.config?.quality_gates || []).join(" ; ");
@@ -318,6 +273,11 @@
   }
 
   const accounts = window.createAgentAccounts?.({api,units:squadUnits,showToast});
+  const identity = window.createIdentity({state,api,escapeHtml,showToast,squadUnits,
+    accountInfo: s => s.personal ? `<div class="account-info"><span>${escapeHtml(accounts.label(s.connector))} · ${escapeHtml(s.model||"Automático")} · ${escapeHtml(unavailable(s)||"Conectado")}</span>
+      <button type="button" class="btn btn-sm" data-agent-account="${s.id}">Configurar cuenta</button></div>` : ""});
+  const themeStudio = window.createThemeStudio({state,api,applyTheme,showToast});
+  const geminiBridge = window.createGeminiBridge({state,api,showToast});
   let lastSquadHtml = "";
   // Squad = configurable slots + units outside config (Claude Code).
   function squadUnits() {
@@ -343,7 +303,7 @@
   }
 
   let claudeRequest = null, nextClaudeCheck = 0;
-  function checkClaudeSession() {
+  function checkClaudeSession(manual = false) {
     const current = state.data?.external_units?.find(u => u.provider === "claude");
     if (!current || document.hidden) return;
     if (claudeRequest || Date.now() < nextClaudeCheck) return claudeRequest;
@@ -359,7 +319,7 @@
       renderMiniRoster();
       if (state.view === "squad" || state.view === "focus") renderActivePanel();
       if (document.getElementById("quotaSheet")?.open) workbench.refreshQuotas();
-    }).catch(() => {}).finally(() => { claudeRequest = null; });
+    }).catch(error => { if (manual) showToast(error.message); }).finally(() => { claudeRequest = null; });
     return claudeRequest;
   }
 
@@ -561,61 +521,35 @@
       btn.addEventListener("click", () => switchSquadSubtab("quotas"));
     });
 
-    els.squadGrid.querySelectorAll("[data-quick-model-slot]").forEach((sel) => {
-      sel.addEventListener("change", async () => {
-        const sid = sel.dataset.quickModelSlot;
-        await api(`/api/slots/${sid}`, { method: "PATCH", body: JSON.stringify({ model: sel.value }) });
-        showToast(`Modelo de OpenCode Go cambiado`);
+    function bind(field, run, event = "click") {
+      els.squadGrid.querySelectorAll("[data-" + field + "]").forEach(btn => {
+        const sid = btn.getAttribute("data-" + field);
+        btn.addEventListener(event, api.handle(() => run(btn, sid, api.byData(field, sid))));
       });
+    }
+    async function patch(sid, action, body, control, done) {
+      await api(`/api/slots/${sid}`, {method:"PATCH", key:[action, sid], body:JSON.stringify(body)}, control);
+      showToast(done);
+    }
+    bind("quick-model-slot", (el, sid, control) =>
+      patch(sid, "model", {model:el.value}, control, "Modelo de OpenCode Go cambiado"), "change");
+    bind("login-claude", async (_, sid, control) => {
+      const r = await api("/api/chat/claude/login", {method:"POST", prepare:studioAttachmentSession}, control);
+      showToast(r.connected ? "Claude conectado" : "Termina la autorización de Claude en la PC.");
     });
-
-    els.squadGrid.querySelectorAll("[data-login-claude]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        try {
-          await api("/api/chat/claude/login", { method: "POST" });
-          showToast("La autorización de Claude se abre en el navegador de la PC.");
-        } catch (err) {
-          showToast(err.message);
-        }
-      });
+    bind("login-slot", async (_, sid, control) => {
+      await api(`/api/slots/${sid}/login`, {method:"POST"}, control);
+      showToast("Solicitud de acceso procesada. Revisa la sesión en la PC.");
     });
-
-    els.squadGrid.querySelectorAll("[data-login-slot]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        try {
-          const r = await api(`/api/slots/${btn.dataset.loginSlot}/login`, { method: "POST" });
-          showToast(r.message || "Terminal abierta");
-        } catch (err) {
-          showToast(err.message);
-        }
-      });
+    bind("toggle-reserve", (btn, sid, control) => {
+      const reserved = btn.dataset.reserved !== "1";
+      return patch(sid, "reserve", {reserved}, control, reserved ? "Unidad en reserva" : "Unidad activada");
     });
-
-    els.squadGrid.querySelectorAll("[data-toggle-reserve]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const sid = Number(btn.dataset.toggleReserve);
-        const nextVal = btn.dataset.reserved !== "1";
-        await api(`/api/slots/${sid}`, { method: "PATCH", body: JSON.stringify({ reserved: nextVal }) });
-        showToast(nextVal ? `Slot ${sid} puesto en reserva` : `Slot ${sid} activado`);
-      });
-    });
-
-    els.squadGrid.querySelectorAll("[data-auto-slot]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        await api(`/api/slots/${btn.dataset.autoSlot}`, { method: "PATCH", body: JSON.stringify({ model: "" }) });
-        showToast(`Slot ${btn.dataset.autoSlot} vuelto a Auto Supervisor`);
-      });
-    });
-
-    els.squadGrid.querySelectorAll("[data-save-slot]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const sid = btn.dataset.saveSlot;
-        const model = els.squadGrid.querySelector(`[data-field="model"][data-slot-id="${sid}"]`).value;
-        const effort = els.squadGrid.querySelector(`[data-field="effort"][data-slot-id="${sid}"]`).value;
-        const sandbox = els.squadGrid.querySelector(`[data-field="sandbox"][data-slot-id="${sid}"]`).value;
-        await api(`/api/slots/${sid}`, { method: "PATCH", body: JSON.stringify({ model, effort, sandbox }) });
-        showToast(`Slot ${sid} actualizado`);
-      });
+    bind("auto-slot", (_, sid, control) => patch(sid, "model", {model:""}, control, "Modo automático activado"));
+    bind("save-slot", (_, sid, control) => {
+      const body = Object.fromEntries(["model","effort","sandbox"].map(field =>
+        [field, els.squadGrid.querySelector(`[data-field="${field}"][data-slot-id="${sid}"]`).value]));
+      return patch(sid, "settings", body, control, "Unidad actualizada");
     });
 
     els.squadGrid.querySelectorAll("[data-console-slot]").forEach((box) => {
@@ -699,26 +633,39 @@
       .join("\n");
   }
 
+  const currentProject = () => state.data?.active_project?.id;
+  const focusControl = (id, control, project = currentProject()) =>
+    () => state.focusSlotId === Number(id) && currentProject() === project && control;
+  const patchNotice = r => showToast(r.message?.includes("commit omitido")
+    ? "Parche aplicado sin commit. Revisa Git." : r.message === "No hay cambios para aplicar"
+    ? "No hay cambios para aplicar" : "Parche aplicado");
   async function cleanWorktree(slotId, refresh) {
     if (!window.confirm("¿Eliminar el worktree de esta unidad? Se perderán los cambios sin guardar en Git.")) return;
     try {
-      const result = await api(`/api/slots/${slotId}/worktree/cleanup`, { method: "POST" });
-      showToast(result.message);
+      const result = await api(`/api/slots/${slotId}/worktree/cleanup`, {method:"POST"},
+        refresh === refreshDiffs ? api.byData("clean-wt", slotId) : focusControl(slotId, "#focusCleanWt"));
+      showToast(result.message === "Sin worktree activo" ? "Sin entorno activo" : "Entorno eliminado");
       await refresh();
     } catch (err) {
       showToast(err.message);
     }
   }
 
-  async function refreshDiffs() {
+  async function refreshDiffs(event) {
+    const key = ["compare", currentProject()];
+    if (api.busy(key)) return;
+    return api.guard(key, "#refreshDiffsBtn", () => loadDiffs(!!event));
+  }
+  async function loadDiffs(manual) {
     if (!state.data) return;
     const diffs = state.diffs;
     await Promise.all(
       state.data.slots.map(async (s) => {
         try {
           diffs[s.id] = await api(`/api/slots/${s.id}/diff`);
-        } catch {
-          diffs[s.id] = { diff: "", files: 0, worktree: false };
+        } catch (error) {
+          diffs[s.id] = { ...diffs[s.id], error:error.message };
+          if (manual) showToast(error.message);
         }
       })
     );
@@ -743,7 +690,7 @@
             </div>
             <div class="compare-output">${escapeHtml(progressText(s))}</div>
             <div class="compare-diff-actions">
-              <span>Git Diff (${d.files || 0} archivos)${d.branch ? ` · ${escapeHtml(d.branch)}` : ""}</span>
+              <span>${d.error ? "Diff sin actualizar" : "Git Diff (" + (d.files || 0) + " archivos)"}${d.branch ? ` · ${escapeHtml(d.branch)}` : ""}</span>
               <div style="display:flex;gap:6px;">
                 ${
                   d.worktree
@@ -753,7 +700,7 @@
                 }
               </div>
             </div>
-            <div class="diff-viewer">${formatDiff(d.diff)}</div>
+            <div class="diff-viewer">${d.error ? escapeHtml(d.error) : formatDiff(d.diff)}</div>
           </article>`;
       })
       .join("");
@@ -761,8 +708,8 @@
     els.compareGrid.querySelectorAll("[data-apply-wt]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         try {
-          const r = await api(`/api/slots/${btn.dataset.applyWt}/worktree/apply`, { method: "POST" });
-          showToast(r.message);
+          const r = await api(`/api/slots/${btn.dataset.applyWt}/worktree/apply`, {method:"POST"}, api.byData("apply-wt", btn.dataset.applyWt));
+          patchNotice(r);
         } catch (err) {
           showToast(err.message);
         }
@@ -791,7 +738,7 @@
     archive.querySelectorAll("[data-archive]").forEach(button => {
       button.addEventListener("click", async () => {
         try {
-          const text = await fullAnswer(archived.find(m => m.id === button.dataset.archive));
+          const text = await fullAnswer(archived.find(m => m.id === button.dataset.archive), "archive");
           button.previousElementSibling.textContent = text;
           button.remove();
         } catch (error) { showToast(error.message); }
@@ -826,7 +773,7 @@
     switchView("focus");
   }
 
-  async function refreshFocusDiff() {
+  async function refreshFocusDiff(event) {
     if (!state.data) return;
     const id = state.focusSlotId;
     // Claude has no slot worktree; /api/slots/8/* does not exist.
@@ -834,15 +781,18 @@
     const projectId = state.data.active_project.id;
     let diff;
     try {
-      diff = await api(`/api/slots/${id}/diff`);
-    } catch {
-      diff = { diff: "", status: "", files: 0, worktree: false };
+      const key = ["focus-diff",projectId,id];
+      if (api.busy(key)) return;
+      diff = await api(`/api/slots/${id}/diff`, {key, quiet:!event}, focusControl(id, "#focusRefreshDiffBtn"));
+    } catch (error) {
+      diff = {...state.diffs[id], error:error.message};
     }
     if (state.data.active_project.id !== projectId || state.focusSlotId !== id) return;
     state.diffs[id] = diff;
     if (state.view === "focus") renderFocus();
   }
 
+  const focusDrafts = new Map();
   function renderFocus() {
     if (!state.data || !els.focusSlotTabs || !els.focusSplitContainer) return;
     const focused = document.activeElement;
@@ -978,13 +928,13 @@
 
         <div class="focus-files-list">
           ${
-            statusLines.length
+            d.error ? "No se pudo actualizar la lista de archivos." : statusLines.length
               ? statusLines.map((ln) => `<div>${escapeHtml(ln)}</div>`).join("")
               : `<span style="color:var(--text-muted);">Sin archivos modificados en Git.</span>`
           }
         </div>
 
-        <div class="focus-diff">${formatDiff(d.diff)}</div>
+        <div class="focus-diff">${d.error ? escapeHtml(d.error) : formatDiff(d.diff)}</div>
 
         ${
           d.worktree
@@ -1003,16 +953,25 @@
       });
     });
 
+    const fieldKey = id => JSON.stringify([currentProject(), s.id, id]);
+    for (const id of ["focusPreviewCmd","focusCommitMsgInput"]) {
+      const input = document.getElementById(id), key = fieldKey(id);
+      if (!input) continue;
+      if (focusDrafts.has(key)) input.value = focusDrafts.get(key);
+      input.oninput = () => focusDrafts.set(key, input.value);
+    }
     const pvStart = document.getElementById("focusPreviewStart");
     if (pvStart) {
       pvStart.addEventListener("click", async () => {
         const cmd = document.getElementById("focusPreviewCmd").value.trim();
         try {
-          const r = await api(`/api/slots/${s.id}/preview/start`, {
+          const key = fieldKey("focusPreviewCmd");
+          await api(`/api/slots/${s.id}/preview/start`, {
             method: "POST",
             body: JSON.stringify({ command: cmd || null }),
-          });
-          showToast(`Preview iniciado en ${r.url}; puede tardar en estar disponible`);
+          }, focusControl(s.id, "#focusPreviewStart"));
+          if (focusDrafts.get(key)?.trim() === cmd) focusDrafts.delete(key);
+          showToast("Vista previa iniciada. Puede tardar en estar disponible.");
         } catch (err) {
           showToast(err.message);
         }
@@ -1022,7 +981,7 @@
     if (pvStop) {
       pvStop.addEventListener("click", async () => {
         try {
-          await api(`/api/slots/${s.id}/preview/stop`, { method: "POST" });
+          await api(`/api/slots/${s.id}/preview/stop`, { method: "POST" }, focusControl(s.id, "#focusPreviewStop"));
           showToast("Preview detenido");
         } catch (err) {
           showToast(err.message);
@@ -1050,11 +1009,13 @@
         try {
           const cmEl = document.getElementById("focusCommitMsgInput");
           const commit_message = cmEl ? cmEl.value.trim() : "";
+          const key = fieldKey("focusCommitMsgInput");
           const r = await api(`/api/slots/${s.id}/worktree/apply`, {
             method: "POST",
             body: JSON.stringify({ commit_message: commit_message || null }),
-          });
-          showToast(r.message);
+          }, focusControl(s.id, "#focusApplyWt"));
+          if (focusDrafts.get(key)?.trim() === commit_message) focusDrafts.delete(key);
+          patchNotice(r);
         } catch (err) {
           showToast(err.message);
         }
@@ -1066,8 +1027,8 @@
       gatesBtn.addEventListener("click", async () => {
         showToast("Ejecutando Quality Gates...");
         try {
-          const r = await api(`/api/slots/${s.id}/quality-gates`, { method: "POST" });
-          showToast(r.ok ? "Quality Gates: PASS" : "Quality Gates: FAIL");
+          const r = await api(`/api/slots/${s.id}/quality-gates`, { method: "POST" }, focusControl(s.id, "#focusRunGatesBtn"));
+          showToast(r.results?.length ? "Comprobaciones superadas" : "No hay comprobaciones configuradas.");
           refreshFocusDiff();
         } catch (err) {
           showToast(err.message);
@@ -1283,10 +1244,10 @@
       .join("");
 
     els.knowledgeList.querySelectorAll("[data-del-knowledge]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        await api(`/api/knowledge/${btn.dataset.delKnowledge}`, { method: "DELETE" });
+      btn.addEventListener("click", api.handle(async () => {
+        await api(`/api/knowledge/${btn.dataset.delKnowledge}`, {method:"DELETE"}, api.byData("del-knowledge", btn.dataset.delKnowledge));
         showToast("Entrada eliminada de KNOWLEDGE.md");
-      });
+      }));
     });
 
     // Render artisanal PDF / MD / TXT library docs
@@ -1308,78 +1269,20 @@
           )
           .join("");
         els.libraryDocList.querySelectorAll("[data-del-lib]").forEach((btn) => {
-          btn.addEventListener("click", async () => {
-            await api(`/api/library/${btn.dataset.delLib}`, { method: "DELETE" });
+          btn.addEventListener("click", api.handle(async () => {
+            await api(`/api/library/${btn.dataset.delLib}`, {method:"DELETE"}, api.byData("del-lib", btn.dataset.delLib));
             showToast("Documento eliminado de la biblioteca");
-          });
+          }));
         });
       }
     }
   }
 
-  function renderBranding() {
-    if (!state.data) return;
-    const b = state.data.config?.branding || {};
-    const appName = b.app_name || ".eter Swarm";
-    const appSub = b.app_subtitle || "Supervisor · 5 Cloud + 1 Local";
-    const userName = b.user_name || "Eter";
-    const supName = b.supervisor_name || "Antigravity";
-    const supHandle = b.supervisor_handle || "antigravity";
-
-    if (els.brandTitle) els.brandTitle.textContent = appName;
-    if (els.brandSub) els.brandSub.textContent = appSub;
-    document.title = `${appName} — Mission Control`;
-
-    // Populate Identity form only when inputs aren't actively being edited
-    const fill = (el, val) => {
-      if (el && document.activeElement !== el) el.value = val;
-    };
-    fill(els.brandAppName, appName);
-    fill(els.brandAppSub, appSub);
-    fill(els.brandUserName, userName);
-    fill(els.brandSupName, supName);
-    fill(els.brandSupHandle, supHandle);
-
-    // Render 6-unit rename table inside Supervisor view when not typing in it
-    if (state.view === "supervisor" && state.settingsSubtab === "identity" &&
-        els.identityUnitsGrid && !els.identityUnitsGrid.contains(document.activeElement)) {
-      els.identityUnitsGrid.innerHTML = squadUnits()
-        .map(
-          (s) => `
-            <div class="identity-unit-row">
-              <strong class="mono-num" style="font-size:12px;">${escapeHtml(s.code)}</strong>
-              <input class="field-input" type="text" data-id-name="${s.id}" value="${escapeHtml(s.name)}" placeholder="Nombre" aria-label="Nombre de ${escapeHtml(s.code)}">
-              <input class="field-input mono-num" type="text" data-id-handle="${s.id}" value="@${escapeHtml(s.handle || `unit${s.id}`)}" placeholder="@alias" aria-label="Alias de ${escapeHtml(s.code)}">
-              <input class="field-input" type="text" data-id-role="${s.id}" value="${escapeHtml(s.role)}" placeholder="Rol" aria-label="Rol de ${escapeHtml(s.code)}">
-              <button class="btn btn-sm" type="button" data-save-identity="${s.id}">Guardar</button>
-              ${s.personal?`<div class="account-info"><span>${escapeHtml(accounts.label(s.connector))} · ${escapeHtml(s.model||"Automático")} · ${escapeHtml(unavailable(s)||"Conectado")}</span>
-              <button type="button" class="btn btn-sm" data-agent-account="${s.id}">Configurar cuenta</button></div>`:""}
-            </div>`
-        )
-        .join("");
-
-      els.identityUnitsGrid.querySelectorAll("[data-save-identity]").forEach((btn) => {
-        btn.addEventListener("click", async () => {
-          const sid = Number(btn.dataset.saveIdentity);
-          const name = els.identityUnitsGrid.querySelector(`[data-id-name="${sid}"]`).value.trim();
-          const handle = els.identityUnitsGrid.querySelector(`[data-id-handle="${sid}"]`).value.trim();
-          const role = els.identityUnitsGrid.querySelector(`[data-id-role="${sid}"]`).value.trim();
-          const url = sid === 8 ? "/api/branding/claude" : sid >= 9 ? `/api/agents/${sid}` : `/api/slots/${sid}`;
-          try {
-            const result = await api(url, { method: "PATCH", body: JSON.stringify({ name, handle, role }) });
-            els.identityUnitsGrid.querySelector(`[data-id-handle="${sid}"]`).value = "@" + result.slot.handle;
-            showToast(`Identidad de ${result.slot.code} actualizada`);
-          } catch (error) { showToast(error.message); }
-        });
-      });
-    }
-  }
-
   const CHAT_RENDER_SLICE = 24000;
   const expandedAnswers = new Map();
-  async function fullAnswer(msg) {
+  async function fullAnswer(msg, field) {
     if (!msg.content_truncated) return msg.content || "";
-    const result = await api(`/api/chat/${encodeURIComponent(msg.id)}/content?project_id=${encodeURIComponent(msg.project_id)}`);
+    const result = await api(`/api/chat/${encodeURIComponent(msg.id)}/content?project_id=${encodeURIComponent(msg.project_id)}`, {}, field && api.byData(field, msg.id));
     if (chatData().active_project.id !== msg.project_id) throw new Error("Cambió el proyecto");
     msg.content = result.content;
     msg.content_truncated = false;
@@ -1473,7 +1376,8 @@
   }
   async function refreshClaude(){
     clearTimeout(loginTimer);
-    try{claudeState=await api("/api/chat/claude/status");}catch{return;}
+    try{claudeState=await api("/api/chat/claude/status", {key:"chooser-status",quiet:true}, "#claudeLink");}
+    catch(error){if(chooser.open)showToast(error.message);return;}
     if(!chooser.open)return;
     renderChoices();
     if(claudeState.pending)loginTimer=setTimeout(refreshClaude,4000);
@@ -1577,7 +1481,7 @@
         }
         let cached = catalogCache.get(id);
         if (!cached || Date.now() >= cached.until) {
-          const data = await api("/api/chat/models/" + id);
+          const data = await api("/api/chat/models/" + id, {}, "#retryTuning");
           cached = {models:data.models, until:Date.now()+120000};
           catalogCache.set(id,cached);
         }
@@ -1657,10 +1561,8 @@
     },true);
   });
   document.getElementById("claudeLink").onclick=async e=>{
-    e.target.disabled=true;
     try{
-      await studioAttachmentSession();
-      claudeState=await api("/api/chat/claude/login",{method:"POST"});
+      claudeState=await api("/api/chat/claude/login",{method:"POST",prepare:studioAttachmentSession}, "#claudeLink");
       renderChoices();loginTimer=setTimeout(refreshClaude,3000);
     }catch(err){showToast(err.message);e.target.disabled=false;}
   };
@@ -1677,9 +1579,9 @@
     if (ownAgent() && id !== ownAgent()) {
       if (!msg || !id) return showToast("Abre otro minion para cambiar de conversación.");
       try {
-        const text = await fullAnswer(msg);
+        const text = await fullAnswer(msg, "again");
         if (pickerKey !== threadKey() || els.chatInput.value || state.chatAttachments.length) return;
-        await enterMinion(id, "", odyssey.defaultChatTitle());
+        await enterMinion(id, "", odyssey.defaultChatTitle(), api.byData("again", msg.id));
         if (ownAgent() !== id) return;
         els.chatInput.value = text;
         autoResizeChatInput();
@@ -1692,7 +1594,7 @@
     renderAgentHeading();
     if(!msg)return;
     try{
-      const key=threadKey(), text=await fullAnswer(msg);
+      const key=threadKey(), text=await fullAnswer(msg,"again");
       if(key!==threadKey()||els.chatInput.value||state.chatAttachments.length||heading.disabled)return;
       els.chatInput.value=text;autoResizeChatInput();renderFlowControls();
       await sendStudioChat();
@@ -1794,50 +1696,10 @@
     workbench.controls();
     studioPlus.sync();
     if(state.data) renderAgentHeading();
+    api.sync();
   }
 
-  document.getElementById("resumeMission").onclick = async event => {
-    const data = chatData(), flow = data?.orchestration, button=event.currentTarget;
-    if(state.general || flow?.busy || !flow?.can_resume || button.disabled)return;
-    const request = {project_id:data.active_project.id,thread_id:data.thread_id||"main",plan_id:flow.plan.plan_id,revision:flow.revision};
-    button.disabled=true;
-    try {
-      await studioAttachmentSession();
-      await api("/api/orchestration/resume",{method:"POST",body:JSON.stringify(request)});
-      document.getElementById("chatOptions").close();
-      showToast("Revisa la nueva versión antes de aprobar");
-    } catch(err){showToast(err.message);}
-    finally {renderFlowControls();}
-  };
-  document.getElementById("rollbackMission").onclick = async event => {
-    const data = chatData(), flow = data?.orchestration, button = event.currentTarget;
-    if (state.general || flow?.busy || !flow?.can_rollback || button.disabled) return;
-    const request = {project_id:data.active_project.id, thread_id:data.thread_id||"main",
-      plan_id:flow.plan.plan_id, revision:flow.revision};
-    if(!window.confirm("¿Restaurar el respaldo de " + (flow.applied || "los") + " archivos de la última misión? Si hay cambios posteriores se detendrá la reversión."))return;
-    button.disabled=true;
-    try {
-      await studioAttachmentSession();
-      await api("/api/orchestration/rollback",{method:"POST",body:JSON.stringify(request)});
-      document.getElementById("chatOptions").close();
-      showToast("Respaldo restaurado");
-    } catch (err) {showToast(err.message);}
-    finally {renderFlowControls();}
-  };
-  els.cancelPlan.addEventListener("click", async () => {
-    if (els.cancelPlan.disabled) return;
-    const project_id = chatData().active_project.id;
-    state.chatSending = true;
-    renderFlowControls();
-    try {
-      const result = await api("/api/orchestration/cancel", { method: "POST", body: JSON.stringify({ project_id }) });
-      showToast(result.cancelled === false ? "Ya no hay un plan en curso" : "Plan cancelado");
-    } catch (error) { showToast(error.message); }
-    finally {
-      state.chatSending = false;
-      renderFlowControls();
-    }
-  });
+  window.bindMissionActions({api, chatData, state, session:studioAttachmentSession, render:renderFlowControls, notice:showToast});
   document.getElementById("showPlanBtn").addEventListener("click", () => switchView("kanban"));
   document.getElementById("showProgressBtn").addEventListener("click", () => {
     switchSquadSubtab("units");
@@ -1859,9 +1721,8 @@
     const params = new URLSearchParams({
       project_id: chatData().active_project.id, thread_id: chatData().thread_id || "main", before,
     });
-    button.disabled = true;
     try {
-      const page = await api("/api/odyssey/thread?" + params);
+      const page = await api("/api/odyssey/thread?" + params, {}, () => key === threadKey() && "[data-chat-older]");
       if (threadKey() !== key || !button.isConnected) return;
       const previousHeight = els.chatFeed.scrollHeight;
       const previousTop = els.chatFeed.scrollTop;
@@ -1871,8 +1732,6 @@
       state.chatPinnedBottom = isChatNearBottom();
     } catch (error) {
       showToast(error.message);
-    } finally {
-      button.disabled = false;
     }
   }
 
@@ -2136,7 +1995,7 @@
         if (!msg) return;
         button.disabled = true;
         try {
-          const text = await fullAnswer(msg);
+          const text = await fullAnswer(msg, button.dataset.chatCopy ? "chat-copy" : "chat-more");
           if (button.dataset.chatCopy) {
             await navigator.clipboard.writeText(text);
             showToast("Texto completo copiado");
@@ -2163,9 +2022,10 @@
         const msg = msgs.find(item => item.id === (pin ? button.dataset.pinMsg : button.dataset.learnMsg));
         if (!msg) return;
         closeMessageMenu(true);
-        try {
+        const field = pin ? "pin-msg" : "learn-msg";
+        await api.perform(() => api.guard([field, msg.project_id, msg.id], api.byData(field, msg.id), async () => {
           const content = await fullAnswer(msg);
-          if (state.data.active_project.id !== msg.project_id) throw new Error("Cambió el proyecto");
+          if (state.data.active_project.id !== msg.project_id) throw new Error("Cambió el proyecto. Abre el mensaje de nuevo.");
           if (pin) {
             await api("/api/chat/pin-decision", {
               method: "POST",
@@ -2180,9 +2040,7 @@
             });
             showToast("Guardado en Conocimiento del proyecto (KNOWLEDGE.md)");
           }
-        } catch (error) {
-          showToast(error.message);
-        }
+        }));
       });
     });
   }
@@ -2198,7 +2056,7 @@
     phaseUsageProject = project;
     status.textContent = "Consultando mediciones…";
     try {
-      const data = await api("/api/usage/phases?project_id=" + encodeURIComponent(project));
+      const data = await api("/api/usage/phases?project_id=" + encodeURIComponent(project), {}, "#refreshPhaseUsage");
       if (request !== phaseUsageRequest || state.data?.active_project?.id !== project) return;
       const labels = {planning:"Planificación", review:"Revisión", consolidation:"Consolidación", revision:"Cambios del usuario", execution:"Ejecución", synthesis:"Síntesis", chat:"Chat", research:"Investigación"};
       const fmt = n => n === null || n === undefined ? "—" : Number(n).toLocaleString();
@@ -2336,11 +2194,12 @@
       .join("");
 
     els.ocModelsTbody.querySelectorAll("[data-pick-oc-model]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
+      btn.addEventListener("click", api.handle(async () => {
         const slug = btn.dataset.pickOcModel;
-        await api("/api/slots/7", { method: "PATCH", body: JSON.stringify({ model: slug }) });
-        showToast(`UNIT-07 ahora usa ${slug}`);
-      });
+        await api("/api/slots/7", {method:"PATCH", key:["model","7"], body:JSON.stringify({model:slug})},
+          api.byData("pick-oc-model", slug));
+        showToast("Modelo de UNIT-07 actualizado");
+      }));
     });
   }
 
@@ -2361,7 +2220,7 @@
         return renderKanban();
       case "supervisor":
         renderMobileAccess();
-        if (state.settingsSubtab === "identity") renderBranding();
+        if (state.settingsSubtab === "identity") identity.render();
         if (state.settingsSubtab === "history") renderHistory();
         break;
     }
@@ -2369,8 +2228,9 @@
 
   function renderAll() {
     if (!state.data) return;
-    applyTheme(state.data.config?.theme, state.data.eter_theme, state.data.config?.custom_theme);
-    if (state.view !== "supervisor" || state.settingsSubtab !== "identity") renderBranding();
+    themeStudio.refresh();
+    geminiBridge.refresh();
+    if (state.view !== "supervisor" || state.settingsSubtab !== "identity") identity.render();
     renderProjectsAndDocs();
     syncProjectDefaults();
     renderTelemetry();
@@ -2550,8 +2410,8 @@
     renderChatImgStrip();
     autoResizeChatInput();
     if(project.id==="__chat_general__")return;
-    els.defaultCwdInput.value = project.cwd;
-    els.qualityGatesInput.value = (project.quality_gates || []).join(" ; ");
+    if (!els.defaultCwdInput.dataset.edited) els.defaultCwdInput.value = project.cwd;
+    if (!els.qualityGatesInput.dataset.edited) els.qualityGatesInput.value = (project.quality_gates || []).join(" ; ");
   }
 
   function updateProgress(event) {
@@ -2571,6 +2431,7 @@
     const proto = location.protocol === "https:" ? "wss" : "ws";
     const ws = new WebSocket(`${proto}://${location.host}/ws`);
     state.ws = ws;
+    let closed = false;
     ws.onopen = () => {
       if (state.ws === ws) {
         els.statWs.textContent = "Sincronizando";
@@ -2579,7 +2440,9 @@
     };
     ws.onclose = () => {
       if (state.ws !== ws) return;
+      closed = true;
       connected = false;
+      api.disconnected();
       renderFlowControls();
       els.statWs.classList.remove("is-live");
       els.statWs.textContent = "Reconectando";
@@ -2588,7 +2451,7 @@
       }, 1500);
     };
     ws.onmessage = (ev) => {
-      if (state.ws !== ws) return;
+      if (closed || state.ws !== ws) return;
       let msg;
       try { msg = JSON.parse(ev.data); } catch (_) { return; }
       if (!msg || typeof msg !== "object") return;
@@ -2607,9 +2470,11 @@
         const external = state.data.external_units?.find(unit => unit.provider === "claude");
         if (external && !external.runtime?.auth?.checked) checkClaudeSession();
         connected = true;
+        api.synchronized();
         els.statWs.textContent = "En vivo";
         els.statWs.classList.add("is-live");
         renderAll();
+        api.sync();
       } else if (msg.type === "chat" && state.data) {
         const message = msg.message || msg;
         if (!message || message.project_id !== state.data.active_project?.id || (message.thread_id || "main") !== (state.data.thread_id || "main")) return;
@@ -2645,7 +2510,7 @@
   const rosterToggle = document.getElementById("rosterToggle");
   function toggleRoster(open) {
     rosterToggle.setAttribute("aria-expanded", String(open));
-    if (open) checkClaudeSession();
+    if (open) checkClaudeSession(true);
   }
   rosterToggle.addEventListener("click", () => toggleRoster(rosterToggle.getAttribute("aria-expanded") !== "true"));
   document.getElementById("unitRoster").addEventListener("keydown", event => {
@@ -2763,13 +2628,16 @@
     });
   }
   if (els.ocBudgetSelect) {
-    els.ocBudgetSelect.addEventListener("change", async () => {
-      await api("/api/settings", {
-        method: "POST",
-        body: JSON.stringify({ opencode_go_monthly_usd: Number(els.ocBudgetSelect.value) }),
-      });
-      showToast("Presupuesto OpenCode Go actualizado");
-    });
+    els.ocBudgetSelect.addEventListener("change", api.handle(async () => {
+      try {
+        await api("/api/settings", {method:"POST", key:"budget", label:"guardar el presupuesto",
+          body:JSON.stringify({opencode_go_monthly_usd:Number(els.ocBudgetSelect.value)})}, els.ocBudgetSelect);
+        showToast("Presupuesto OpenCode Go actualizado");
+      } catch (error) {
+        els.ocBudgetSelect.value = String(state.data.config.opencode_go_monthly_usd || state.data.opencode_usage?.limits?.monthly_usd || 60);
+        throw error;
+      }
+    }));
   }
   document.querySelectorAll("[data-mission-subtab]").forEach((b) =>
     b.addEventListener("click", () => switchMissionSubtab(b.dataset.missionSubtab))
@@ -2788,31 +2656,33 @@
       scrollChatToBottom(true);
     });
   }
-  els.themeSelect.addEventListener("change", async () => {
+  els.themeSelect.addEventListener("change", api.handle(async () => {
     const theme = els.themeSelect.value;
-    applyTheme(theme, state.data?.eter_theme);
-    await api("/api/settings", { method: "POST", body: JSON.stringify({ theme }) });
-    showToast(`Tema aplicado: ${els.themeSelect.selectedOptions[0].text}`);
-  });
+    try {
+      await api("/api/settings", {method:"POST", key:"theme", label:"cambiar el tema", body:JSON.stringify({theme})}, els.themeSelect);
+      state.data.config.theme = theme;
+      showToast("Tema aplicado");
+    } finally { themeStudio.refresh(); }
+  }));
 
-  document.getElementById("saveCwdBtn").addEventListener("click", async () => {
+  for (const field of [els.defaultCwdInput,els.qualityGatesInput]) {
+    field.addEventListener("input", () => { field.dataset.edited = "1"; });
+  }
+  document.getElementById("saveCwdBtn").addEventListener("click", api.handle(async () => {
     const default_cwd = els.defaultCwdInput.value.trim();
-    const rawGates = els.qualityGatesInput ? els.qualityGatesInput.value : "";
-    const quality_gates = rawGates.split(";").map((x) => x.trim()).filter(Boolean);
-    await api("/api/settings", { method: "POST", body: JSON.stringify({ default_cwd: default_cwd || undefined, quality_gates }) });
-    showToast("Directorio y Quality Gates guardados");
-  });
+    const rawGates = els.qualityGatesInput?.value || "";
+    const quality_gates = rawGates.split(";").map(x => x.trim()).filter(Boolean);
+    await api("/api/settings", {method:"POST", key:"cwd", label:"guardar el directorio y las comprobaciones",
+      body:JSON.stringify({default_cwd:default_cwd || undefined, quality_gates})}, "#saveCwdBtn");
+    if (default_cwd === els.defaultCwdInput.value.trim()) delete els.defaultCwdInput.dataset.edited;
+    if (rawGates === els.qualityGatesInput.value) delete els.qualityGatesInput.dataset.edited;
+    showToast("Directorio y comprobaciones guardados");
+  }));
 
-  document.getElementById("refreshAuthBtn").addEventListener("click", async () => {
-    showToast("Verificando 5 cuentas Codex...");
-    await api("/api/auth/refresh", { method: "POST" });
+  document.getElementById("refreshAuthBtn").addEventListener("click", api.handle(async () => {
+    await api("/api/auth/refresh", {method:"POST"}, "#refreshAuthBtn");
     showToast("Estado de cuentas actualizado");
-  });
-
-  document.getElementById("stopAllBtn").addEventListener("click", async () => {
-    await api("/api/stop-all", { method: "POST" });
-    showToast("Todas las unidades detenidas");
-  });
+  }));
 
   document.getElementById("refreshDiffsBtn").addEventListener("click", refreshDiffs);
   document.getElementById("focusRefreshDiffBtn").addEventListener("click", refreshFocusDiff);
@@ -2824,17 +2694,14 @@
   document.getElementById("focusBackGridBtn").addEventListener("click", returnToSquad);
 
   async function selectProject(pid) {
-    if (els.studioProjects.getAttribute("aria-busy") === "true" || pid === state.data?.active_project?.id) return;
-    els.studioProjects.setAttribute("aria-busy", "true");
+    if (pid === state.data?.active_project?.id) return;
     try {
-      const r = await api(`/api/projects/${encodeURIComponent(pid)}/select`, { method: "POST" });
+      const r = await api(`/api/projects/${encodeURIComponent(pid)}/select`, { method: "POST" }, api.byData("project-id", pid));
       // The state broadcast owns the draft and working directories.
       closeStudioDrawer();
       showToast(`Proyecto activo: ${r.active.name}`);
     } catch (err) {
       showToast(err.message);
-    } finally {
-      els.studioProjects.removeAttribute("aria-busy");
     }
   }
 
@@ -2858,12 +2725,12 @@
   let npParentPath = "";
   let npBrowseRequest = 0;
 
-  async function browseProjectDir(path, syncInput = true) {
+  async function browseProjectDir(path, syncInput = true, control = "#studioNewProjectBtn") {
     const request = ++npBrowseRequest;
     const previousInput = npCwdInput.value;
     try {
       const hidden = npShowHiddenChk && npShowHiddenChk.checked ? "true" : "false";
-      const data = await api(`/api/fs/list?path=${encodeURIComponent(path || "")}&show_hidden=${hidden}`);
+      const data = await api(`/api/fs/list?path=${encodeURIComponent(path || "")}&show_hidden=${hidden}`, {}, control);
       if (!newProjectDialog.open || request !== npBrowseRequest) return;
       const focused = document.activeElement;
       const dirFocused = npDirList.contains(focused);
@@ -2883,7 +2750,7 @@
           btn.addEventListener("click", () => {
             const target = btn.dataset.npShortcut;
             if (npCwdInput) npCwdInput.value = target;
-            browseProjectDir(target, false);
+            browseProjectDir(target, false, api.byData("np-shortcut", target));
           });
         });
       }
@@ -2901,7 +2768,7 @@
             )
             .join("");
           npDirList.querySelectorAll("[data-np-dir]").forEach((btn) => {
-            btn.addEventListener("click", () => browseProjectDir(btn.dataset.npDir, true));
+            btn.addEventListener("click", () => browseProjectDir(btn.dataset.npDir, true, api.byData("np-dir", btn.dataset.npDir)));
           });
         }
       }
@@ -2931,12 +2798,12 @@
 
   if (npUpBtn) {
     npUpBtn.addEventListener("click", () => {
-      if (npParentPath) browseProjectDir(npParentPath, true);
+      if (npParentPath) browseProjectDir(npParentPath, true, npUpBtn);
     });
   }
   if (npShowHiddenChk) {
     npShowHiddenChk.addEventListener("change", () => {
-      browseProjectDir(npBrowserPath?.textContent || "", false);
+      browseProjectDir(npBrowserPath?.textContent || "", false, npShowHiddenChk);
     });
   }
   const closeNpDialog = () => newProjectDialog && newProjectDialog.close();
@@ -2949,16 +2816,16 @@
     const cwd = npCwdInput.value.trim();
     if (!name || !cwd) return;
     try {
-      const p = await api("/api/projects", {
+      await api("/api/projects", {
         method: "POST",
         body: JSON.stringify({
           name,
           cwd,
           create_dir: Boolean(npCreateDirChk && npCreateDirChk.checked),
         }),
-      });
-      closeNpDialog();
-      showToast(`Proyecto creado: ${p.name}`);
+      }, "#submitProjectDialogBtn");
+      if (npNameInput.value.trim() === name && npCwdInput.value.trim() === cwd) closeNpDialog();
+      showToast("Proyecto creado");
     } catch (err) {
       showToast(err.message);
     }
@@ -3031,9 +2898,8 @@
   });
   saveDoc.addEventListener("click", async () => {
     const doc_name = state.activeDoc, content = els.docEditor.value, key = fileKey();
-    saveDoc.disabled = true;
     try {
-      await api("/api/docs", {method: "POST", body: JSON.stringify({doc_name, content})});
+      await api("/api/docs", {method:"POST", key:["docs",key], body:JSON.stringify({doc_name, content})}, () => fileKey() === key && saveDoc);
       if (drafts.get(key) === content) drafts.delete(key);
       if (key === fileKey()) {
         (state.data.docs ??= {})[doc_name] = content;
@@ -3043,20 +2909,19 @@
       showToast(doc_name + " guardado");
     } catch (err) {
       showToast(err.message);
-    } finally {
-      saveDoc.disabled = false;
     }
   });
 
-  els.injectContextToggle.addEventListener("change", async () => {
-    const pid = state.data?.active_project?.id;
+  els.injectContextToggle.addEventListener("change", api.handle(async () => {
+    const pid = currentProject(), inject_context = els.injectContextToggle.checked;
     if (!pid) return;
-    await api(`/api/projects/${pid}`, {
-      method: "PATCH",
-      body: JSON.stringify({ inject_context: els.injectContextToggle.checked }),
-    });
-    showToast(els.injectContextToggle.checked ? "Memoria habilitada para el líder" : "Inyección de memoria pausada");
-  });
+    try {
+      await api(`/api/projects/${pid}`, {method:"PATCH", body:JSON.stringify({inject_context})},
+        () => currentProject() === pid && els.injectContextToggle);
+      if (currentProject() === pid) state.data.active_project.inject_context = inject_context;
+      showToast(inject_context ? "Memoria habilitada para el líder" : "Inyección de memoria pausada");
+    } finally { renderProjectsAndDocs(); }
+  }));
 
   // Each plan carries its own permission. Keep the next plan's default separate.
   try {
@@ -3141,7 +3006,8 @@
 
   async function discardChatAttachment(entry) {
     try {
-      await api(attachmentRequest(entry), { method: "DELETE" });
+      await api(attachmentRequest(entry), {method:"DELETE", key:["discard",entry.key], label:"quitar el adjunto"});
+      return true;
     } catch (error) {
       showToast(error.message);
     }
@@ -3153,7 +3019,7 @@
     try {
       await studioAttachmentSession();
       const result = await api(attachmentRequest(entry), {
-        method: "PUT",
+        method:"PUT", key:["upload",entry.key],
         signal: AbortSignal.timeout(120000),
         headers: { "X-File-Name": encodeURIComponent(entry.file.name), "Content-Type": "application/octet-stream" },
         body: entry.file,
@@ -3178,11 +3044,18 @@
       uploadChatAttachment(state.chatAttachments[Number(button.dataset.retry)]);
       return;
     }
-    const [entry] = state.chatAttachments.splice(Number(button.dataset.remove), 1);
-    if (entry.previewUrl?.startsWith("blob:")) URL.revokeObjectURL(entry.previewUrl);
-    entry.removed = true;
-    if (entry.status !== "uploading") discardChatAttachment(entry);
-    renderChatImgStrip();
+    const draft = state.chatAttachments, entry = draft[Number(button.dataset.remove)];
+    if (!entry) return;
+    api.perform(() => api.guard(["remove",entry.key], () => {
+      const index = state.chatAttachments.indexOf(entry);
+      return index >= 0 && els.chatImgStrip.querySelector(`[data-remove="${index}"]`);
+    }, async () => {
+      if (entry.status !== "uploading" && !await discardChatAttachment(entry)) return;
+      if (draft.includes(entry)) draft.splice(draft.indexOf(entry), 1);
+      if (entry.previewUrl?.startsWith("blob:")) URL.revokeObjectURL(entry.previewUrl);
+      entry.removed = true;
+      renderChatImgStrip();
+    }));
   });
 
   async function addChatAttachments(files) {
@@ -3271,9 +3144,9 @@
       await studioAttachmentSession();
       savePendingChatSend(key, payload);
       const res = await api("/api/chat", {
-        method: "POST", body: JSON.stringify(payload), signal: AbortSignal.timeout(30000),
+        label:payload.action === "approve" ? "aprobar el plan" : "enviar el mensaje", method: "POST", body: JSON.stringify(payload), signal: AbortSignal.timeout(30000),
       });
-      if (!res.ok) throw new Error(res.error || "No se confirmó el envío");
+      if (!res.ok) throw new Error("No se confirmó el envío. Comprueba el chat antes de repetir.");
       savePendingChatSend(key, null);
       const sent = new Set(payload.attachment_ids);
       for (const entry of draftFiles) {
@@ -3333,21 +3206,6 @@
     e.preventDefault();
     addChatAttachments(files).catch(error => showToast(error.message));
   });
-  if (els.saveBrandingBtn) {
-    els.saveBrandingBtn.addEventListener("click", async () => {
-      await api("/api/branding", {
-        method: "POST",
-        body: JSON.stringify({
-          app_name: els.brandAppName?.value.trim(),
-          app_subtitle: els.brandAppSub?.value.trim(),
-          user_name: els.brandUserName?.value.trim(),
-          supervisor_name: els.brandSupName?.value.trim(),
-          supervisor_handle: els.brandSupHandle?.value.trim(),
-        }),
-      });
-      showToast("Identidad y nombres guardados");
-    });
-  }
   els.chatInput.addEventListener("input", () => {
     autoResizeChatInput();
     renderFlowControls();
@@ -3362,7 +3220,9 @@
     document.getElementById("chatOptions").close();
     if (!window.confirm("¿Archivar este chat y abrir uno nuevo?")) return;
     try {
-      await api("/api/chat?" + new URLSearchParams({project_id:chatData().active_project.id,thread_id:chatData().thread_id||"main"}), { method: "DELETE" });
+      const key = threadKey();
+      await api("/api/chat?" + new URLSearchParams({project_id:chatData().active_project.id,thread_id:chatData().thread_id||"main"}),
+        {method:"DELETE"}, () => key === threadKey() && "#clearChatBtn");
       showToast("Chat archivado");
     } catch (error) { showToast(error.message); }
   });
@@ -3387,31 +3247,25 @@
       }
     });
   }
-  async function uploadLibraryFiles(files) {
-    for (const f of Array.from(files || [])) {
+  function uploadLibraryFiles(files) {
+    return api.perform(() => api.guard("library-files", els.libraryUploadBtn, () => uploadBatch(Array.from(files || []))));
+  }
+  async function uploadBatch(files) {
+    for (const f of files) {
       try {
-        if (els.libraryUploadBtn) {
-          els.libraryUploadBtn.disabled = true;
-          els.libraryUploadBtn.textContent = "Indexando...";
-        }
         const dataUrl = await new Promise((resolve, reject) => {
           const r = new FileReader();
           r.onload = () => resolve(r.result);
           r.onerror = () => reject(new Error("No se pudo leer el archivo"));
           r.readAsDataURL(f);
         });
-        const res = await api("/api/library/upload", {
+        await api("/api/library/upload", {
           method: "POST",
           body: JSON.stringify({ filename: f.name, data_url: dataUrl }),
         });
-        showToast(`Indexado: ${res.doc.name} (${res.doc.pages} pág · ${res.doc.chunks} bloques)`);
+        showToast("Documento indexado");
       } catch (err) {
         showToast(err.message);
-      } finally {
-        if (els.libraryUploadBtn) {
-          els.libraryUploadBtn.disabled = false;
-          els.libraryUploadBtn.textContent = "+ Subir PDF";
-        }
       }
     }
   }
@@ -3440,72 +3294,6 @@
       renderProjectsAndDocs();
     });
   }
-  if (els.saveGeminiKeyBtn) {
-    els.saveGeminiKeyBtn.addEventListener("click", async () => {
-      await api("/api/supervisor/gemini-key", {
-        method: "POST",
-        body: JSON.stringify({
-          api_key: (els.geminiApiKeyInput?.value || "").trim(),
-          model: els.geminiModelSelect ? els.geminiModelSelect.value : "gemini-2.5-flash",
-        }),
-      });
-      if (els.geminiApiKeyInput) els.geminiApiKeyInput.value = "";
-      showToast("Puente Antigravity actualizado");
-    });
-  }
-
-  // Phase 3: Theme Studio listeners
-  const tsAccent = document.getElementById("tsAccent");
-  const tsAccent2 = document.getElementById("tsAccent2");
-  const tsBgCanvas = document.getElementById("tsBgCanvas");
-  const tsRadius = document.getElementById("tsRadius");
-  const tsScrim = document.getElementById("tsScrim");
-  function gatherStudioOverrides() {
-    return {
-      accent: tsAccent.value,
-      accent2: tsAccent2.value,
-      bgCanvas: tsBgCanvas.value,
-      radiusPanel: tsRadius.value,
-      scrimOpacity: tsScrim.value,
-    };
-  }
-  [tsAccent, tsAccent2, tsBgCanvas, tsRadius, tsScrim].forEach((inp) => {
-    inp.addEventListener("input", () => {
-      document.getElementById("tsRadiusVal").textContent = tsRadius.value;
-      document.getElementById("tsScrimVal").textContent = tsScrim.value;
-      applyTheme(state.data?.config?.theme, state.data?.eter_theme, gatherStudioOverrides());
-    });
-  });
-  document.getElementById("saveThemeStudioBtn").addEventListener("click", async () => {
-    await api("/api/theme/custom", { method: "POST", body: JSON.stringify({ overrides: gatherStudioOverrides() }) });
-    showToast("Overrides de tema guardados");
-  });
-  document.getElementById("resetThemeBtn").addEventListener("click", async () => {
-    await api("/api/theme/custom", { method: "POST", body: JSON.stringify({ overrides: {} }) });
-    showToast("Preset restaurado");
-  });
-  document.getElementById("exportThemeBtn").addEventListener("click", () => {
-    const payload = JSON.stringify(
-      { baseTheme: state.data?.config?.theme || "sekai-eter", overrides: gatherStudioOverrides() },
-      null,
-      2
-    );
-    navigator.clipboard?.writeText(payload).catch(() => {});
-    window.prompt("Tema JSON (ya copiado al portapapeles):", payload);
-  });
-  document.getElementById("importThemeBtn").addEventListener("click", async () => {
-    const raw = window.prompt("Pega el JSON de tema exportado:");
-    if (!raw) return;
-    try {
-      const parsed = JSON.parse(raw);
-      if (parsed.baseTheme) await api("/api/settings", { method: "POST", body: JSON.stringify({ theme: parsed.baseTheme }) });
-      await api("/api/theme/custom", { method: "POST", body: JSON.stringify({ overrides: parsed.overrides || {} }) });
-      showToast("Tema JSON importado");
-    } catch {
-      showToast("JSON inválido");
-    }
-  });
-
   const workbench = window.createWorkbench({state, api, escapeHtml, showToast, switchView, checkClaudeSession,
     buildModelOptions, effortLabel, autoResizeChatInput, scrollChatToBottom, unitStatus, progressText});
   const refreshVisibleClaude = () => {
@@ -3519,14 +3307,17 @@
   const studioPlus = window.createStudioPlus({state,api,escapeHtml,showToast,studioAttachmentSession,
     switchView,closeStudioDrawer,addChatAttachments,threadKey,sendStudioChat,renderFlowControls,setMode,
     pendingChatSend,chatData,changeScope});
-  async function enterMinion(agentId, threadId, title) {
+  async function enterMinion(agentId, threadId, title, control) {
+    return api.guard(["minion-chat",agentId,threadId || "new"], control, () => switchMinion(agentId,threadId,title));
+  }
+  async function switchMinion(agentId, threadId, title) {
     if (!connected || !state.data?.general_chat) throw new Error("Espera la conexión con Swarm.");
     if (state.chatSending) throw new Error("Espera a que termine el envío.");
     const pid = state.data.general_chat.active_project.id;
     const payload = {project_id:pid, action:threadId ? "switch" : "new", agent_id:agentId};
     if (threadId) payload.thread_id = threadId;
     else payload.title = title || odyssey.defaultChatTitle();
-    const result = await api("/api/odyssey/thread", {method:"POST",body:JSON.stringify(payload)});
+    const result = await api("/api/odyssey/thread", {method:"POST",body:JSON.stringify(payload), label:"abrir el chat"});
     // The live snapshot and the HTTP response travel on independent connections.
     for (let n=0; state.data.general_chat.thread_id !== result.active && n<80; n++)
       await new Promise(resolve => setTimeout(resolve, 40));
@@ -3547,20 +3338,18 @@
   newChatButton.addEventListener("click", () => createConversation(true));
   async function createConversation(general, agentId = null) {
     if (general && agentId) {
-      try { await enterMinion(agentId); } catch (err) { showToast(err.message); }
+      try { await enterMinion(agentId,null,null,"#historyNew"); } catch (err) { showToast(err.message); }
       return;
     }
     if(state.chatSending || newChatButton.disabled)return;
     if(general&&state.data?.general_chat&&!state.general)changeScope(true);
     const projectId = chatData()?.active_project?.id;
     if (!connected || !projectId) return showToast("Espera a que se conecte el Swarm.");
-    if (state.chatSending || projectsList.hasAttribute("aria-busy")) return showToast("Espera a que termine la operación.");
-    if (newChatButton.disabled) return;
-    newChatButton.disabled = true;
     try {
       await api("/api/odyssey/thread", {
-        method: "POST", body: JSON.stringify({project_id: projectId, action: "new", title: odyssey.defaultChatTitle()}),
-      });
+        method:"POST", key:["thread",projectId,"new"], label:"crear el chat",
+        body:JSON.stringify({project_id:projectId,action:"new",title:odyssey.defaultChatTitle()}),
+      }, () => chatData()?.active_project?.id === projectId && "#newChatBtn,#historyNew");
       if (chatData()?.active_project?.id === projectId) {
         switchView("chat");
         if (!mobileStudio?.matches) els.chatInput.focus({preventScroll: true});
@@ -3568,8 +3357,6 @@
     } catch (error) {
       closeStudioDrawer();
       showToast(error.message);
-    } finally {
-      newChatButton.disabled = false;
     }
   }
   const historyPanel = document.getElementById("conversationHistory");
@@ -3588,7 +3375,8 @@
     historyList.textContent = "Cargando conversaciones…";
     if (!projectId) { historyList.textContent = "Conecta un proyecto para ver el historial."; return; }
     try {
-      const data = await api(sid ? "/api/minions/"+sid : "/api/odyssey/overview?" + new URLSearchParams({project_id: projectId}));
+      const data = await api(sid ? "/api/minions/"+sid : "/api/odyssey/overview?" + new URLSearchParams({project_id:projectId}),
+        {key:["history",projectId,sid]}, "#chatHistoryBtn,#historyPanelToggle");
       if (request !== historyRequest || ownAgent() !== sid || chatData()?.active_project?.id !== projectId) return;
       historyList.replaceChildren();
       const threads = (data.threads || []).filter(t => (t.agent_id || null) === (sid || null)).sort((a, b) => (b.updated_at || 0) - (a.updated_at || 0));
@@ -3597,6 +3385,7 @@
         const button = document.createElement("button");
         button.type = "button";
         button.className = "conversation-history-item";
+        button.dataset.historyThread = thread.id;
         if (thread.id === data.active) button.setAttribute("aria-current", "true");
         const title = document.createElement("strong");
         title.textContent = thread.title || "Chat sin título";
@@ -3605,10 +3394,11 @@
         button.append(title, date);
         button.addEventListener("click", async () => {
           if (thread.id === data.active) { closeHistory(); return; }
-          button.disabled = true;
+          const control = api.byData("history-thread", thread.id);
           try {
-            if (sid) await enterMinion(sid, thread.id);
-            else await api("/api/odyssey/thread", {method: "POST", body: JSON.stringify({project_id: projectId, action: "switch", thread_id: thread.id})});
+            if (sid) await enterMinion(sid, thread.id, null, control);
+            else await api("/api/odyssey/thread", {method:"POST",key:["thread",projectId,"switch",thread.id],
+              body:JSON.stringify({project_id:projectId, action:"switch", thread_id:thread.id})}, control);
             closeHistory();
           } catch (error) { showToast(error.message); button.disabled = false; }
         });

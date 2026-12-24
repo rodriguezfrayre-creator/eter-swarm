@@ -4,6 +4,8 @@
   const key = $("key");
   const notice = $("notice");
   const base = "/api/chat/admin/";
+  const WAIT_MS = 30000;
+  const request = (action, options) => fetch(base + action, {...options, signal:AbortSignal.timeout(WAIT_MS)});
   const expired = "Sin solicitud vigente para esta sesión. Vuelve al chat en el navegador donde aprobaste el plan.";
   const headers = {"X-Swarm-Admin": "1"};
   let timer, deadline, operation, rsaKey;
@@ -24,7 +26,7 @@
     if (window.top !== window || !window.isSecureContext || !crypto.subtle) {
       return close("Abre el enlace HTTPS del Swarm en tu navegador.");
     }
-    const resp = await fetch(base + "challenge", {method:"POST", headers, cache:"no-store", redirect:"error"});
+    const resp = await request("challenge", {method:"POST", headers, cache:"no-store", redirect:"error"});
     if (!resp.ok) return close(resp.status === 401 ? "Inicia sesión de nuevo en el Swarm." : expired);
     operation = await resp.json();
     const der = Uint8Array.from(atob(operation.key), c => c.charCodeAt(0));
@@ -65,7 +67,7 @@
       const label = Uint8Array.from(operation.token.match(/../g), h => parseInt(h, 16));
       const encrypted = await crypto.subtle.encrypt({name:"RSA-OAEP", label}, rsaKey, plain);
       plain.fill(0);
-      const response = await fetch(base + "confirm", {
+      const response = await request("confirm", {
         method:"POST", cache:"no-store", redirect:"error", body:encrypted,
         headers:{...headers, "Content-Type":"application/octet-stream", "X-Swarm-Ticket":operation.token,
           ...(operation.program ? {"X-Swarm-Program":operation.program.digest} : {})}
@@ -74,9 +76,9 @@
         close("Solicitud enviada. Linux comprobará la clave. Consulta el resultado en el chat.");
         location.replace("/");
       } else if (response.status === 429) close("Espera un minuto antes de intentarlo de nuevo.");
-      else close(expired);
+      else close(response.status >= 500 ? "Resultado desconocido. Comprueba el chat antes de repetir." : expired);
     } catch {
-      close("No se pudo confirmar el envío. Revisa el estado en el chat antes de repetir.");
+      close("Resultado desconocido al autorizar. Comprueba el chat antes de repetir.");
     } finally {
       plain.fill(0);
     }
@@ -85,13 +87,13 @@
     if (!operation?.program || key.disabled) return;
     close("Rechazando la orden…");
     try {
-      const response = await fetch(base + "decline", {
+      const response = await request("decline", {
         method:"POST", cache:"no-store", redirect:"error", headers:{...headers,"X-Swarm-Ticket":operation.token}
       });
       if (response.status === 204) location.replace("/");
-      else close(expired);
+      else close(response.status >= 500 ? "Resultado desconocido. Comprueba el chat antes de repetir." : expired);
     } catch {
-      close("No se confirmó el rechazo. Revisa el chat.");
+      close("Resultado desconocido al rechazar. Comprueba el chat antes de repetir.");
     }
   });
   $("confirm").addEventListener("click", submit);

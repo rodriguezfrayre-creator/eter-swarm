@@ -1,0 +1,23 @@
+/* Mission status in the chat header. The text always names the state; color only reinforces it. */
+#view-chat #chatStage {
+  box-sizing: border-box;
+  padding: 3px 10px;
+  border: 1px solid var(--ui-status-border);
+  border-radius: 12px;
+  background: var(--ui-status);
+  color: var(--ui-status-ink);
+  font: 600 12px/1.35 "Sekai Sans", sans-serif;
+  white-space: normal;
+  text-align: center;
+}
+#view-chat #chatStage:empty { display: none; }
+#view-chat #chatStage.status-error { color: var(--ui-status-error); }
+@media (min-width: 761px) {
+  #view-chat #chatStage { max-width: 150px; }
+}
+@media (min-width: 761px) and (max-width: 1150px) {
+  #view-chat #chatStage { max-width: 110px; }
+}
+@media (max-width: 760px) {
+  #view-chat #chatStage { grid-area: 2 / 1 / 3 / -1; justify-self: center; max-width: 100%; margin: 2px 0 3px; }
+}

@@ -1,5 +1,5 @@
 "use strict";
-window.createMinions = function ({enterMinion, squadUnits, escapeHtml:esc, api, closeStudioDrawer, badge, openFocusSlot}) {
+window.createMinions = function ({enterMinion, squadUnits, escapeHtml:esc, api, closeStudioDrawer, showToast, badge, openFocusSlot}) {
   const $ = id => document.getElementById(id);
   const panel=$("minionPanel"), body=$("minionBody"), notice=$("minionNotice");
   const action=(key,text,css="")=>`<button type="button" class="${css}" data-m-action="${key}">${text}</button>`;
@@ -7,7 +7,7 @@ window.createMinions = function ({enterMinion, squadUnits, escapeHtml:esc, api, 
   const periods={once:"Una vez",daily:"Cada día",weekly:"Cada semana"};
   const status={done:"Completada",error:"Falló",running:"En curso",interrupted:"Interrumpida",pending:"Programada"};
   const post=(path,data)=>api("/api/minions/routines"+path,{method:"POST",body:JSON.stringify(data)});
-  let sid, tab, version=0, data, submitting=false;
+  let sid, tab, version=0, data;
   function tell(msg=""){notice.hidden=!msg;notice.textContent=msg}
   function render() {
     const list = tab==="chats";
@@ -39,7 +39,9 @@ window.createMinions = function ({enterMinion, squadUnits, escapeHtml:esc, api, 
     panel.querySelectorAll("nav button").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.mAction===tab)));
     body.innerHTML="<p>Cargando…</p>";
     try{
-      const result=await api("/api/minions/"+sid);
+      const id=sid;
+      const result=await api("/api/minions/"+id,{key:["minion",id,section]},
+        ()=>id===sid && api.byData("m-action",section));
       if(version!==current||!panel.open)return;
       data=result;render();
     }catch(e){if(current===version){tell(e.message);body.innerHTML=action("retry","Reintentar")}}
@@ -56,6 +58,7 @@ window.createMinions = function ({enterMinion, squadUnits, escapeHtml:esc, api, 
     load("chats");
   }
   function form(routine){
+    version++;
     const dt=new Date(Date.now()+3600000);
     const local=new Date(+dt-dt.getTimezoneOffset()*60000).toISOString().slice(0,16);
     body.innerHTML=`<form id="mpForm">
@@ -76,7 +79,7 @@ window.createMinions = function ({enterMinion, squadUnits, escapeHtml:esc, api, 
       $("mpInstruction").hidden=$("mpLimits").hidden=!prompt;
       fields.prompt.required=prompt;
     };
-    el.onsubmit=e=>{e.preventDefault();run(async()=>{
+    el.onsubmit=e=>{e.preventDefault();run("form:"+tab,"#mpForm [type=submit]",async current=>{
       const values=Object.fromEntries(new FormData(el));
       if(!routine)return enter("",values.title.trim());
       if(!values.title.trim()||(values.kind==="prompt"&&!values.prompt.trim()))throw Error("Completa los campos de la rutina.");
@@ -84,36 +87,39 @@ window.createMinions = function ({enterMinion, squadUnits, escapeHtml:esc, api, 
       if(!(values.at>Date.now()/1000))throw Error("Elige una hora futura.");
       values.zone=Intl.DateTimeFormat().resolvedOptions().timeZone;
       if(values.kind!=="prompt")values.prompt="";
-      await post("",{...values,agent_id:sid});await load("routines");
+      await post("",{...values,agent_id:sid});if(current())await load("routines");
     })};
   }
   async function enter(thread,title){
+    const previous=version;
     await enterMinion(sid,thread,title);
-    panel.close();
+    if(previous===version)panel.close();
   }
-  async function run(fn){
-    if(submitting)return;
-    submitting=true;tell();panel.setAttribute("aria-busy","true");
-    try{await fn()}catch(e){tell(e.message)}finally{submitting=false;panel.removeAttribute("aria-busy")}
+  async function run(key,control,fn){
+    const id=sid, previous=version;
+    const current=()=>previous===version && panel.open;
+    tell();
+    try{await api.guard(["minion",id,key],()=>sid===id && control,()=>fn(current))}
+    catch(e){if(current())tell(e.message);else showToast(e.message)}
   }
   document.addEventListener("click",e=>{
     const button=e.target.closest("[data-minion]");
     if(button)open(Number(button.dataset.minion));
   });
-  panel.oncancel=e=>{if(submitting)e.preventDefault()};
   panel.onclose=()=>{version++;data=null;body.replaceChildren()};
   panel.onclick=e=>{
     const key=e.target.closest("[data-m-action]")?.dataset.mAction;
-    if(!key||submitting)return;
+    if(!key)return;
+    const control=api.byData("m-action",key);
     const [op,id]=key.split(":");
     if(op==="close")return panel.close();
     if(op==="detail"){panel.close();return openFocusSlot(sid)}
     if(op==="chats"||op==="routines")return load(op);
     if(op==="retry"||op==="back")return load(tab);
     if(op==="new"||op==="form")return form(op==="form");
-    if(op==="thread")return run(()=>enter(id));
+    if(op==="thread")return run(key,control,()=>enter(id));
     if(op==="delete"&&!confirm("¿Eliminar la rutina? Su historial se conservará."))return;
-    run(async()=>{await post("/change",{agent_id:sid,id,action:op});await load("routines")});
+    run(key,control,async current=>{await post("/change",{agent_id:sid,id,action:op});if(current())await load("routines")});
   };
   return {open};
 };

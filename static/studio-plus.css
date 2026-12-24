@@ -897,9 +897,6 @@ body #plusPanel #plusStatus {
   #view-chat #chatComposerBox {
     margin-bottom: 16px;
   }
-  #view-chat #chatStage {
-    margin-left: auto;
-  }
   .plus-panel {
     margin: auto;
   }

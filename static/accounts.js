@@ -18,7 +18,7 @@ window.createAgentAccounts = function({api, units, showToast}) {
   const $=id=>document.getElementById(id);
   const modal=$("accountDialog"), form=$("accountForm"), fields=form.elements;
   const {kind,connector,model,key,enabled}=fields;
-  let agent=null, pending=false;
+  let agent=null, generation=0;
   const message=text=>{$("agentMessage").textContent=text};
   const label=id=>Object.values(groups).find(g=>g[id])?.[id][0] || id;
   function describe(){
@@ -40,7 +40,7 @@ window.createAgentAccounts = function({api, units, showToast}) {
   kind.onchange=providers;
   connector.onchange=()=>{model.value="";describe()};
   function open(item=null){
-    if(pending)return;
+    generation++;
     agent=item;form.reset();
     $("accountHeading").textContent=item?"Cuenta de "+item.name:"Agregar agente";
     $("accountSave").textContent=item?"Guardar cambios":"Agregar agente";
@@ -55,38 +55,39 @@ window.createAgentAccounts = function({api, units, showToast}) {
     modal.scrollTop=0;
     if(!item)fields.namedItem("name").focus();
   }
-  async function run(action){
-    if(pending)return;
-    pending=true;message("");
-    modal.querySelectorAll("button").forEach(b=>b.disabled=true);
-    try{await action()}catch(e){message(e.message)}
-    finally{pending=false;modal.querySelectorAll("button").forEach(b=>b.disabled=false)}
+  async function run(control, action){
+    const id=agent?.id, version=generation;
+    const current=()=>version===generation && modal.open;
+    message("");
+    try{
+      await api.guard([control,id],()=>agent?.id===id && $(control),()=>action(current));
+    }catch(e){if(current())message(e.message);else showToast(e.message)}
   }
-  modal.addEventListener("cancel",e=>{if(pending)e.preventDefault()});
-  modal.addEventListener("close",()=>{key.value=""});
+  modal.addEventListener("close",()=>{generation++;key.value=""});
   modal.querySelectorAll("[data-dismiss]").forEach(b=>b.onclick=()=>modal.close());
-  $("agentLogin").onclick=()=>run(async()=>{
+  $("agentLogin").onclick=()=>run("agentLogin",async current=>{
     await api(agent.connector==="claude"?"/api/chat/claude/login":"/api/agents/"+agent.id+"/login",{method:"POST"});
-    message("Termina el inicio de sesión en la PC. Después pulsa Verificar conexión.");
+    if(current())message("Termina el inicio de sesión en la PC. Después pulsa Verificar conexión.");
   });
-  $("agentVerify").onclick=()=>run(async()=>{
+  $("agentVerify").onclick=()=>run("agentVerify",async current=>{
     if(model.value!==agent.model||key.value)return message("Guarda los cambios antes de verificar la conexión.");
     message("Verificando…");
     const r=await api("/api/agents/"+agent.id+"/verify",{method:"POST"});
-    message(r.connected?(kind.value==="cli"?"Sesión vinculada.":"Servidor disponible y modelo encontrado."):"Revisa la sesión o el identificador del modelo.");
+    if(current())message(r.connected?(kind.value==="cli"?"Sesión vinculada.":"Servidor disponible y modelo encontrado."):"Revisa la sesión o el identificador del modelo.");
   });
   form.onsubmit=e=>{
     e.preventDefault();
-    run(async()=>{
+    run("accountSave",async current=>{
       const data=agent?{enabled:enabled.checked}:{connector:connector.value};
       if(!agent)for(const k of ["name","handle","role"])data[k]=fields.namedItem(k).value.trim();
       data.model=model.value.trim();data.missions=fields.missions.checked;
       const headers={"Content-Type":"application/json"};
       if(!key.disabled&&key.value.trim())headers["X-Agent-Key"]=key.value.trim();
       const r=await api(agent?"/api/agents/"+agent.id+"/connection":"/api/agents",{method:agent?"PATCH":"POST",headers,body:JSON.stringify(data)});
+      if(!current())return;
       key.value="";
       if(!agent&&connector.value==="codex"){
-        pending=false;open(r.slot);message("Agente creado. Vincula su cuenta para empezar.");
+        open(r.slot);message("Agente creado. Vincula su cuenta para empezar.");
       }else{
         modal.close();showToast(agent?"Cuenta actualizada":"Agente agregado a Mis minions");
       }

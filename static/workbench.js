@@ -92,8 +92,7 @@ window.createWorkbench = function ({
   });
 
   let chosenId,
-    originalModel,
-    pickerBusy = false;
+    originalModel;
   function chooseAgent(id) {
     const slot = slots().find((s) => s.id === id);
     if (!slot) return;
@@ -115,14 +114,12 @@ window.createWorkbench = function ({
   function updatePicker() {
     const s = slots().find((s) => s.id === chosenId);
     const locked =
-      pickerBusy || !s || flow().busy || flow().state === "WAITING_APPROVAL" || unitStatus(s) === "running";
+      !s || flow().busy || flow().state === "WAITING_APPROVAL" || unitStatus(s) === "running";
     $("applyModel").disabled = locked || $("chosenModel").value === originalModel;
     $("chosenModel").disabled = locked;
-    $("agentPicker")
-      .querySelectorAll("button")
-      .forEach((b) => (b.disabled = pickerBusy));
+    api.sync();
     $("pickerWarning").textContent =
-      locked && !pickerBusy ? "Espera a que termine la misión para cambiar el modelo." : "";
+      locked ? "Espera a que termine la misión para cambiar el modelo." : "";
   }
   $("chosenModel").onchange = updatePicker;
   $("agentPicker").onclick = (e) => {
@@ -131,7 +128,7 @@ window.createWorkbench = function ({
   };
   $("applyModel").onclick = async () => {
     const s = slots().find((s) => s.id === chosenId);
-    if (!s || pickerBusy) return;
+    if (!s) return;
     if ((s.model || "") !== originalModel) {
       chooseAgent(s.id);
       return showToast("El modelo cambió en otra sesión. Revisa la selección.");
@@ -139,16 +136,14 @@ window.createWorkbench = function ({
     updatePicker();
     if ($("applyModel").disabled) return;
     const model = $("chosenModel").value;
-    pickerBusy = true;
-    updatePicker();
     try {
-      await api("/api/slots/" + s.id, { method: "PATCH", body: JSON.stringify({ model }) });
-      $("modelSheet").close();
+      await api("/api/slots/" + s.id, {method:"PATCH", key:["model",String(s.id)], body:JSON.stringify({model})},
+        () => chosenId === s.id && "#applyModel");
+      if (chosenId === s.id && $("chosenModel").value === model) $("modelSheet").close();
       showToast("Modelo guardado para " + s.name);
     } catch (err) {
-      $("modelNote").textContent = err.message;
+      if (chosenId === s.id) $("modelNote").textContent = err.message;
     } finally {
-      pickerBusy = false;
       updatePicker();
     }
   };
@@ -196,7 +191,7 @@ window.createWorkbench = function ({
     target.textContent = "Consultando resultados…";
     if (!pid) { target.textContent = "Elige un proyecto."; return; }
     try {
-      const data = await api("/api/usage/phases?project_id=" + encodeURIComponent(pid));
+      const data = await api("/api/usage/phases?project_id=" + encodeURIComponent(pid), {}, "#taskPerformance > summary");
       if (version !== reportVersion || pid !== project()) return;
       const rows = data.performance || [];
       target.replaceChildren();
@@ -236,7 +231,7 @@ window.createWorkbench = function ({
       if (leader()) chooseAgent(leader().id);
     }
     if (id === "quotaSheet") {
-      checkClaudeSession?.();
+      checkClaudeSession?.(true);
       $("quotaList").innerHTML = quotaRows();
       if ($("taskPerformance").open) showResults();
     }
@@ -436,7 +431,7 @@ window.createWorkbench = function ({
   // The API exposes a repository diff, not a per-message audit log.
   async function loadDiff() {
     const area = changes.querySelector(".patch-body");
-    diffRequest?.abort();
+    if (api.busy(["inline", project()])) return;
     const controller = (diffRequest = new AbortController());
     const slot = slots().find((s) => !s.runtime?.worktree_path || s.runtime.project_id !== project());
     if (!slot) {
@@ -445,7 +440,7 @@ window.createWorkbench = function ({
     }
     area.textContent = "Leyendo cambios de Git…";
     try {
-      const data = await api("/api/slots/" + slot.id + "/diff", { signal: controller.signal });
+      const data = await api("/api/slots/" + slot.id + "/diff", {signal:controller.signal, key:["inline",project()], quiet:true}, () => changes.querySelector("[data-refresh]"));
       if (controller !== diffRequest) return;
       if (data.worktree) {
         area.textContent = "Consulta este entorno en el comparador de Misiones.";

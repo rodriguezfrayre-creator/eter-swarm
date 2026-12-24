@@ -291,17 +291,6 @@ body[data-view="chat"] :is(.workspace, .content, #view-chat) {
   font-size: 12px;
 }
 
-#view-chat #chatStage {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--studio-muted);
-  font: 500 12px "Sekai Sans", sans-serif;
-}
-
-#view-chat #chatStage.status-running { color: var(--studio-accent); }
-#view-chat #chatStage.status-error { color: #ffb2b9; }
-
 .studio-chat-actions,
 .studio-permissions {
   display: flex;
@@ -605,11 +594,6 @@ body[data-view="chat"] #view-chat .btn.btn-primary:hover {
     column-gap: 6px;
     row-gap: 1px;
     padding-bottom: 5px;
-  }
-
-  #view-chat #chatStage {
-    grid-area: 2 / 2 / 3 / -1;
-    white-space: normal;
   }
 
   #view-chat .studio-chat-actions .btn {

@@ -1,17 +1,17 @@
-#accountDialog{width:min(520px,calc(100vw - 24px));max-height:92dvh;overflow:auto;margin:auto;padding:0;border:1px solid var(--studio-line-soft,#45414d);border-radius:16px;background:var(--bg-panel,#1b1921);color:var(--text-primary);font-family:var(--ui-font)}
+#accountDialog{width:min(520px,calc(100vw - 24px));max-height:92dvh;overflow:auto;margin:auto;padding:0;border:1px solid var(--ui-border);border-radius:16px;background:var(--ui-surface);color:var(--ui-ink);font-family:var(--ui-font)}
 #accountDialog::backdrop{background:rgb(0 0 0/.58)}
 #accountDialog [hidden]{display:none!important}
 #accountForm{padding:22px;display:grid;gap:16px;font-size:14px}
 #accountForm :is(header,footer,.account-actions),.identity-actions,.account-info{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 #accountForm header{justify-content:space-between}
 #accountForm h3{font-size:20px;margin:0;overflow-wrap:anywhere}
-#accountForm footer{justify-content:flex-end;padding-top:12px;border-top:1px solid var(--studio-line-soft)}
-#accountForm p{margin:0;line-height:1.5;color:var(--text-secondary);overflow-wrap:anywhere}
+#accountForm footer{justify-content:flex-end;padding-top:12px;border-top:1px solid var(--ui-border)}
+#accountForm p{margin:0;line-height:1.5;color:var(--ui-muted);overflow-wrap:anywhere}
 #accountForm #agentMessage:empty{display:none}
-#accountForm #agentMessage{color:var(--text-primary);font-weight:600}
+#accountForm #agentMessage{color:var(--ui-ink);font-weight:600}
 #accountForm .account-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-#accountForm .account-fields label{display:grid;gap:6px;color:var(--text-secondary);font-size:13px;font-weight:600}
-#accountForm :is(input:not([type=checkbox]),select){width:100%;min-width:0;min-height:44px;font:inherit;font-weight:400;color:var(--text-primary);background:var(--studio-inset,#15141c);border:1px solid var(--studio-line-soft,#474351);border-radius:8px;padding:8px 10px}
+#accountForm .account-fields label{display:grid;gap:6px;color:var(--ui-muted);font-size:13px;font-weight:600}
+#accountForm :is(input:not([type=checkbox]),select){width:100%;min-width:0;min-height:44px;font:inherit;font-weight:400;color:var(--ui-ink);background:var(--ui-field);border:1px solid var(--ui-border);border-radius:8px;padding:8px 10px}
 #accountForm .wide,#view-supervisor .identity-unit-row>.account-info:last-child{grid-column:1/-1}
 .account-info{justify-content:space-between;color:var(--text-secondary);font-size:13px;overflow-wrap:anywhere}
 .account-info>span{min-width:0}
@@ -21,10 +21,10 @@
  #accountForm .account-fields{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
  #accountForm .account-fields label{min-width:0;font-size:12px}
  #accountForm :is(input:not([type=checkbox]),select){font-size:16px;padding-inline:7px}
- #accountForm footer{position:sticky;bottom:-16px;background:var(--bg-panel,#1b1921);padding:10px 0 16px}
+ #accountForm footer{position:sticky;bottom:-16px;background:var(--ui-surface);padding:10px 0 16px}
  #accountForm p{font-size:13px}
 }
 
-#accountForm .agent-missions{display:flex;gap:9px;align-items:center;font-weight:600;cursor:pointer}
-#accountForm .agent-missions input{width:18px;height:18px;flex-shrink:0;accent-color:var(--accent)}
+#accountForm :is(.agent-missions,#agentActive){display:flex;gap:9px;min-height:44px;align-items:center;font-weight:600;cursor:pointer}
+#accountForm input[type=checkbox]{width:20px;height:20px;flex-shrink:0;accent-color:var(--ui-accent-border)}
 #accountForm .agent-scope{font-size:13px;margin-top:-6px}

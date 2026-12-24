@@ -1,0 +1,81 @@
+/* Single source for the colors of dialogs, settings forms, chat status and toasts.
+   Presets feed these tokens; readable-colors.js then adjusts them at display time only. */
+:root {
+  --ui-scheme: dark;
+  --ui-surface: var(--bg-surface);
+  --ui-field: var(--bg-inset);
+  --ui-control: var(--bg-elevated);
+  --ui-hover: var(--bg-hover);
+  --ui-ink: var(--text-primary);
+  --ui-muted: var(--text-secondary);
+  --ui-border: var(--border-strong);
+  --ui-focus: var(--accent);
+  --ui-accent: var(--accent);
+  --ui-accent-ink: var(--accent-ink);
+  --ui-accent-border: var(--accent);
+  --ui-accent-hover: var(--accent-2);
+  --ui-accent-hover-ink: var(--accent-ink);
+  --ui-status: var(--bg-elevated);
+  --ui-status-ink: var(--text-primary);
+  --ui-status-border: var(--accent);
+  --ui-status-error: var(--danger);
+  --ui-toast: #262333;
+  --ui-toast-ink: #fff;
+}
+:root[data-theme="ios-liquid-glass"] { --ui-scheme: light; }
+/* Sekai de Eter: cream forms with plum ink, dark plum status with a pink edge. */
+:root[data-theme="sekai-eter"] {
+  --ui-scheme: light;
+  --ui-surface: #fff7f2;
+  --ui-field: #fff;
+  --ui-control: #fffafa;
+  --ui-hover: #f4ddec;
+  --ui-ink: #54244f;
+  --ui-muted: #705069;
+  --ui-border: #8f6a88;
+  --ui-focus: #63315b;
+  --ui-accent: #63315b;
+  --ui-accent-ink: #fff6fc;
+  --ui-accent-border: #63315b;
+  --ui-accent-hover: #773d6d;
+  --ui-accent-hover-ink: #fff6fc;
+  --ui-status: #3a2140;
+  --ui-status-ink: #ffeaf7;
+  --ui-status-border: #f3a5e4;
+  --ui-status-error: #ffb2c0;
+  --ui-toast: #3a2140;
+  --ui-toast-ink: #fff6fc;
+}
+
+/* Form surfaces: the older component rules inside them read the same tokens. */
+#accountDialog,
+#view-supervisor :is(#subtab-settings-identity, #subtab-settings-themes, #subtab-settings-bridge) .panel-box {
+  color-scheme: var(--ui-scheme);
+  --bg-surface: var(--ui-surface);
+  --bg-inset: var(--ui-field);
+  --bg-elevated: var(--ui-control);
+  --bg-hover: var(--ui-hover);
+  --text-primary: var(--ui-ink);
+  --text-secondary: var(--ui-muted);
+  --text-muted: var(--ui-muted);
+  --border-hairline: var(--ui-border);
+  --border-strong: var(--ui-border);
+  --cream-ink: var(--ui-ink);
+  --cream-muted: var(--ui-muted);
+  --studio-text: var(--ui-ink);
+  --studio-muted: var(--ui-muted);
+  --studio-faint: var(--ui-muted);
+  --studio-line: var(--ui-border);
+  --studio-line-soft: var(--ui-border);
+  --studio-line-strong: var(--ui-focus);
+  --studio-surface: var(--ui-surface);
+  --studio-surface-2: var(--ui-hover);
+  --studio-inset: var(--ui-field);
+  --studio-inset-2: var(--ui-field);
+  --studio-control: var(--ui-control);
+  --studio-hover: var(--ui-hover);
+  --studio-accent: var(--ui-focus);
+  background: var(--ui-surface);
+  color: var(--ui-ink);
+  border-color: var(--ui-border);
+}

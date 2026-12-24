@@ -1,0 +1,44 @@
+/* Controls of the form surfaces declared in ui-tokens.css. */
+:is(#accountDialog, #subtab-settings-identity, #subtab-settings-themes, #subtab-settings-bridge)
+  :is(.panel-title, .field-label, strong, h3) { color: var(--ui-ink); }
+:is(#accountDialog, #view-supervisor #subtab-settings-identity, #view-supervisor #subtab-settings-themes, #view-supervisor #subtab-settings-bridge)
+  :is(input:not([type=checkbox], [type=range]), select):is(.field-input, .field-select) {
+  background-color: var(--ui-field);
+  color: var(--ui-ink);
+  border: 1px solid var(--ui-border);
+}
+:is(#accountDialog, #view-supervisor #subtab-settings-identity, #view-supervisor #subtab-settings-themes, #view-supervisor #subtab-settings-bridge)
+  input.field-input::placeholder { color: var(--ui-muted); opacity: 1; }
+:is(#accountDialog, #view-supervisor #subtab-settings-identity, #view-supervisor #subtab-settings-themes, #view-supervisor #subtab-settings-bridge)
+  .btn {
+  background: var(--ui-control);
+  color: var(--ui-ink);
+  border: 1px solid var(--ui-border);
+  min-width: 44px;
+  min-height: 44px;
+}
+:is(#accountDialog, #view-supervisor #subtab-settings-identity, #view-supervisor #subtab-settings-themes, #view-supervisor #subtab-settings-bridge)
+  .btn:hover { background: var(--ui-hover); }
+:is(#accountDialog, #view-supervisor #subtab-settings-identity, #view-supervisor #subtab-settings-themes, #view-supervisor #subtab-settings-bridge)
+  .btn.btn-primary {
+  background: var(--ui-accent);
+  color: var(--ui-accent-ink);
+  border-color: var(--ui-accent-border);
+}
+:is(#accountDialog, #view-supervisor #subtab-settings-identity, #view-supervisor #subtab-settings-themes, #view-supervisor #subtab-settings-bridge)
+  .btn.btn-primary:hover { background: var(--ui-accent-hover); color: var(--ui-accent-hover-ink); }
+/* Disabled controls keep their text readable; the dashed edge marks the state. */
+:is(#accountDialog, #view-supervisor #subtab-settings-identity, #view-supervisor #subtab-settings-themes, #view-supervisor #subtab-settings-bridge)
+  .btn:disabled {
+  background: var(--ui-control);
+  color: var(--ui-muted);
+  border: 1px dashed var(--ui-border);
+  opacity: 1;
+}
+:is(#accountDialog, #subtab-settings-identity, #subtab-settings-themes, #subtab-settings-bridge) :focus-visible {
+  outline: 2px solid var(--ui-focus);
+  outline-offset: 2px;
+}
+#subtab-settings-bridge .code-block { background: var(--ui-field); color: var(--ui-ink); border-color: var(--ui-border); }
+#view-supervisor #settingsBack { background: var(--ui-surface); color: var(--ui-ink); border-color: var(--ui-border); }
+#view-supervisor #settingsBack:hover { background: var(--ui-hover); }

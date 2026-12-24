@@ -73,14 +73,14 @@ window.createStudioPlus = function ({
     }
   }
   const endpoint = "/api/chat/studio/skills";
-  async function mutate(data) {
+  async function mutate(data, control) {
     const id = project();
-    await studioAttachmentSession();
-    if (id !== project()) throw Error("El proyecto cambió.");
-    return api(endpoint, {
-      method: "POST",
-      body: JSON.stringify({ project_id: id, ...data }),
-    });
+    const prepare = async () => {
+      await studioAttachmentSession();
+      if (id !== project()) throw Error("El proyecto cambió. Vuelve a abrir la guía.");
+    };
+    return api(endpoint, {method:"POST", prepare, key:["skills",id,data.action,data.source,data.path],
+      body:JSON.stringify({project_id:id,...data})}, () => project() === id && control);
   }
   async function open(kind, review = null) {
     if (!project()) return showToast("Espera a que se conecte el Swarm.");
@@ -95,12 +95,8 @@ window.createStudioPlus = function ({
     if (!panel.open) panel.showModal();
     try {
       catalog = await api(
-        endpoint +
-          "?" +
-          new URLSearchParams({
-            project_id: project(),
-            gallery: !state.general&&kind === "images",
-          }),
+        endpoint + "?" + new URLSearchParams({project_id:project(), gallery:!state.general&&kind==="images"}),
+        {key:["catalog",project(),kind]}, review ? "#inspectGuide" : `[data-tool="${kind}"]`,
       );
       if (current !== generation || !panel.open) return;
       state.data.active_skills = catalog.installed.filter((g) => g.active);
@@ -220,12 +216,7 @@ window.createStudioPlus = function ({
           : "Ninguna guía coincide con tu búsqueda.") +
         "</p>";
   }
-  async function preview(
-    source,
-    digest = "",
-    review = false,
-    complete = false,
-  ) {
+  async function preview(source, digest = "", review = false, complete = false, control = "#inspectGuide") {
     const current = ++generation;
     status(
       complete
@@ -236,7 +227,7 @@ window.createStudioPlus = function ({
       source,
       digest,
       action: complete ? "package" : "preview",
-    });
+    }, control);
     if (current !== generation || !panel.open) return;
     status();
     detail = info;
@@ -314,7 +305,7 @@ window.createStudioPlus = function ({
             source: info.source,
             digest: info.digest,
             path,
-          });
+          }, "#packFile");
           if (e.target.value === path) area.textContent = result.text;
         } catch (err) {
           if (e.target.value === path) area.textContent = err.message;
@@ -328,13 +319,13 @@ window.createStudioPlus = function ({
     }
     body.scrollTop = 0;
   }
-  async function change(source, action) {
+  async function change(source, action, control) {
     const row = catalog.installed.find((i) => i.source === source);
     if (!row) return;
     const current = ++generation;
     const query = $("skillQuery")?.value || "",
       offset = body.scrollTop;
-    await mutate({ action, source, digest: row.digest });
+    await mutate({ action, source, digest: row.digest }, control);
     if (current !== generation || !panel.open) return;
     if (action === "remove")
       catalog.installed = catalog.installed.filter((i) => i !== row);
@@ -445,7 +436,7 @@ window.createStudioPlus = function ({
       if (e.target.id === "visualQuery")
         send("/referencias " + $("visualText").value.trim());
       if (e.target.id === "skillImport")
-        preview($("skillUrl").value.trim()).catch(fault);
+        preview($("skillUrl").value.trim(), "", false, false, "#skillImport [type=submit]").catch(fault);
     } catch (err) {
       fault(err);
     }
@@ -466,18 +457,16 @@ window.createStudioPlus = function ({
       }
       if (d.skill !== undefined) {
         const s = listing[+d.skill];
-        await preview(s.source, s.digest);
+        await preview(s.source, s.digest, false, false, () => listing[+d.skill]?.source === s.source && `[data-skill="${d.skill}"]`);
       }
       if (d.toggle !== undefined) {
         const row = catalog.installed.find(
           (x) => x.source === listing[+d.toggle].source,
         );
-        b.disabled = true;
-        await change(row.source, row.active ? "disable" : "enable");
+        await change(row.source, row.active ? "disable" : "enable", () => listing[+d.toggle]?.source === row.source && `[data-toggle="${d.toggle}"]`);
       }
       if (d.package !== undefined) {
-        b.disabled = true;
-        await preview(detail.source, detail.digest, false, true);
+        await preview(detail.source, detail.digest, false, true, "#plusPanel [data-package]");
       }
       if (d.propose !== undefined)
         await send(
@@ -490,9 +479,9 @@ window.createStudioPlus = function ({
         );
       if (d.refresh !== undefined) {
         const full = detail.package;
-        await preview(detail.source);
+        await preview(detail.source, "", false, false, "#plusPanel [data-refresh]");
         if (full && panel.open && detail && !detail.package)
-          await preview(detail.source, detail.digest, false, true);
+          await preview(detail.source, detail.digest, false, true, "#plusPanel [data-refresh]");
       }
       if (d.remove !== undefined) {
         if (!d.confirm) {
@@ -500,7 +489,7 @@ window.createStudioPlus = function ({
           b.textContent = "Confirmar retirada";
           return;
         }
-        await change(detail.source, "remove");
+        await change(detail.source, "remove", "#plusPanel [data-remove]");
       }
       if (d.pickRef) {
         const count = body.querySelectorAll(
@@ -530,7 +519,6 @@ window.createStudioPlus = function ({
             ).join(" "),
         );
     } catch (err) {
-      b.disabled = false;
       fault(err);
     }
   };
@@ -655,13 +643,12 @@ window.createStudioPlus = function ({
       return;
     }
     const key = threadKey();
-    $("pictureUse").disabled = true;
+    const href = pictures[pos].href;
     try {
       if ($("chatAttachBtn").disabled)
         throw Error("Espera a que el compositor esté disponible.");
-      const response = await fetch(pictures[pos].href);
-      if (!response.ok) throw Error("Ya no está disponible esta imagen.");
-      const blob = await response.blob();
+      const blob = await api(href, {blob:true,label:"leer la imagen"}, "#pictureUse");
+      if (pictures[pos]?.href !== href || !box.open) return;
       const ext = {
         "image/jpeg": "jpg",
         "image/png": "png",
@@ -682,8 +669,6 @@ window.createStudioPlus = function ({
     } catch (err) {
       box.close();
       fault(err);
-    } finally {
-      $("pictureUse").disabled = false;
     }
   };
   return { sync };

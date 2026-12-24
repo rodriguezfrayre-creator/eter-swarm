@@ -22,7 +22,7 @@
       (state && state.data && state.data.active_project && state.data.active_project.id) || null;
 
     let generation = 0;
-    let busy = false;
+    let overviewVersion = 0;
     let editing = "";
     let overview = null;
     let researchResult = null;
@@ -430,6 +430,7 @@
           isActive ? "Activo" : "Abrir",
         );
         btn.disabled = isActive;
+        btn.dataset.odyThread = t.id;
         if (!isActive) btn.addEventListener("click", () => doSwitch(t.id));
         threadsList.append(el("li", { class: "ody-item" + (isActive ? " is-active" : "") }, main, btn));
       }
@@ -452,13 +453,14 @@
         libTitle.focus();
         return;
       }
+      const target = editing, content = libBody.value;
       const ok = await post("/api/odyssey/item", {
         id: editing,
         kind: libKind.value,
         title,
         body: libBody.value.trim(),
       });
-      if (ok) {
+      if (ok && target === editing && libTitle.value.trim() === title && libBody.value === content) {
         resetEditor();
       }
     }
@@ -527,6 +529,7 @@
           },
           "Borrar",
         );
+        del.dataset.odyRemove = it.id;
         del.addEventListener("click", () => removeItem(it.id));
         actions.append(del);
         const li = el("li", { class: "ody-item ody-item-col" }, head);
@@ -561,7 +564,7 @@
         at,
         repeat: taskRepeat.value,
       });
-      if (ok) {
+      if (ok && taskTitle.value.trim() === title && taskAt.value === atVal) {
         taskTitle.value = "";
         taskAt.value = localValue(new Date(Date.now() + 3600000));
       }
@@ -600,6 +603,7 @@
           },
           "Quitar",
         );
+        del.dataset.odyUnschedule = s.id;
         del.addEventListener("click", () => unschedule(s.id));
         taskList.append(el("li", { class: "ody-item" }, main, del));
       }
@@ -630,13 +634,13 @@
         for (const l of links) {
           const b = el("button", { class: "ody-link-btn", type: "button" }, l.title || l.url || "");
           b.title = l.url || "";
-          b.addEventListener("click", () => doCapture(l.url));
+          b.addEventListener("click", () => doCapture(l.url, b));
           box.append(b);
         }
         capResult.append(box);
       }
     }
-    async function doCapture(urlOverride) {
+    async function doCapture(urlOverride, control = capBtn) {
       const url = (urlOverride != null ? urlOverride : capUrl.value).trim();
       if (url && !/^https:\/\//i.test(url)) {
         setStatus("La URL debe ser pública y empezar por https://");
@@ -647,19 +651,13 @@
         setStatus("Selecciona un proyecto.");
         return;
       }
-      if (busy) {
-        setStatus("Espera un momento…");
-        return;
-      }
       const gen = generation;
-      busy = true;
-      dialog.setAttribute("aria-busy", "true");
       setStatus("Capturando…");
       try {
         const res = await api("/api/odyssey/capture", {
           method: "POST",
-          body: JSON.stringify({ project_id: p, device: capDevice.value, url }),
-        });
+          key:["capture",p,urlOverride || "form"], body:JSON.stringify({project_id:p,device:capDevice.value,url}),
+        }, control);
         if (gen !== generation || pid() !== p) return;
         renderCapture(res);
         setStatus("");
@@ -667,9 +665,6 @@
       } catch (err) {
         if (gen === generation)
           setStatus("Error: " + (err && err.message ? err.message : "Captura fallida."));
-      } finally {
-        busy = false;
-        dialog.removeAttribute("aria-busy");
       }
     }
     function renderGalleryDetail(g) {
@@ -692,11 +687,12 @@
         "Descargar",
       );
       const del = el("button", { class: "ody-btn ody-btn-danger", type: "button" }, "Eliminar");
+      del.dataset.odyDeleteImage = g.id;
       del.addEventListener("click", async () => {
-        if (!confirm("¿Eliminar esta captura?")) return;
-        galleryItem = null;
-        renderGallery();
-        await post("/api/odyssey/delete-image", { id: g.id });
+        if (confirm("¿Eliminar esta captura?") && await post("/api/odyssey/delete-image", {id:g.id}) && galleryItem?.id === g.id) {
+          galleryItem = null;
+          renderGallery();
+        }
       });
       galleryDetail.append(
         el("strong", { class: "ody-report-title" }, g.title || ""),
@@ -745,19 +741,13 @@
         setStatus("Selecciona un proyecto.");
         return;
       }
-      if (busy) {
-        setStatus("Espera un momento…");
-        return;
-      }
       const gen = generation;
-      busy = true;
-      dialog.setAttribute("aria-busy", "true");
       setStatus("Investigando…");
       try {
         const res = await api("/api/odyssey/research", {
           method: "POST",
-          body: JSON.stringify({ project_id: p, query }),
-        });
+          key:["research",p], body:JSON.stringify({project_id:p,query}),
+        }, resBtn);
         if (gen !== generation || pid() !== p) return;
         researchResult = res;
         renderResearch();
@@ -766,9 +756,6 @@
       } catch (err) {
         if (gen === generation)
           setStatus("Error: " + (err && err.message ? err.message : "Investigación fallida."));
-      } finally {
-        busy = false;
-        dialog.removeAttribute("aria-busy");
       }
     }
     function renderResearch() {
@@ -785,12 +772,12 @@
     }
 
     // ---------- red ----------
-    async function refresh() {
-      const p = pid();
+    async function refresh(control) {
+      const p = pid(), version = ++overviewVersion;
       const gen = generation;
       try {
-        const data = await api("/api/odyssey/overview?project_id=" + encodeURIComponent(p));
-        if (gen !== generation || pid() !== p) return false;
+        const data = await api("/api/odyssey/overview?project_id=" + encodeURIComponent(p), {}, control);
+        if (version !== overviewVersion || gen !== generation || pid() !== p) return false;
         overview = data;
         render();
         return true;
@@ -808,7 +795,7 @@
         return;
       }
       setStatus("Cargando…");
-      const ok = await refresh();
+      const ok = await refresh("#openOdyssey");
       if (ok) setStatus("");
     }
     async function post(path, payload, closeOnSuccess) {
@@ -817,31 +804,25 @@
         setStatus("Selecciona un proyecto primero.");
         return false;
       }
-      if (busy) {
-        setStatus("Espera un momento…");
-        return false;
-      }
-      const gen = generation;
-      busy = true;
-      dialog.setAttribute("aria-busy", "true");
+      const gen = generation, route = path.split("/").pop(), {action, thread_id, id} = payload;
+      const key = action ? ["thread",p,action,...(thread_id ? [thread_id] : [])] : [route,p,id || "new"];
+      const control = {
+        thread:action === "switch" ? api.byData("ody-thread",thread_id) : action === "fork" ? threadsFork : threadsNew,
+        item:() => editing === id && libAdd, schedule:taskAdd,
+      }[route] || api.byData("ody-" + route,id);
       setStatus("Guardando…");
       try {
-        await api(path, {
-          method: "POST",
-          body: JSON.stringify(Object.assign({ project_id: p }, payload)),
+        return await api.guard(key, () => p === pid() && control, async () => {
+          await api(path, {method:"POST", body:JSON.stringify({project_id:p,...payload})});
+          if (gen !== generation || pid() !== p) return false;
+          if (closeOnSuccess) close();
+          else if (await refresh()) setStatus("");
+          return gen === generation && pid() === p;
         });
-        if (gen !== generation || pid() !== p) return false;
-        const ok = await refresh();
-        if (closeOnSuccess) close();
-        else if (ok) setStatus("");
-        return true;
       } catch (err) {
-        if (gen === generation)
-          setStatus("Error: " + (err && err.message ? err.message : "Operación fallida."));
+        if (gen === generation) setStatus(err.message);
+        else showToast(err.message);
         return false;
-      } finally {
-        busy = false;
-        dialog.removeAttribute("aria-busy");
       }
     }
 
@@ -857,8 +838,6 @@
         lastProject = pid();
       }
       generation++;
-      busy = false;
-      dialog.removeAttribute("aria-busy");
       overview = null;
       researchResult = null;
       galleryItem = null;
@@ -880,10 +859,6 @@
 
     dialog.addEventListener("close", () => {
       generation++;
-      // Al cerrar (también con Escape) liberamos el estado de carga; la
-      // anulación de respuestas antiguas la garantiza open() con generation++.
-      busy = false;
-      dialog.removeAttribute("aria-busy");
     });
     dialog.addEventListener("click", (e) => {
       if (e.target === dialog) {

@@ -12,16 +12,21 @@
   <link rel="stylesheet" href="/static/odysseus.css?v=1">
   <link rel="stylesheet" href="/static/conversation.css?v=1">
   <link rel="stylesheet" href="/static/chat-history.css?v=1">
-  <link rel="stylesheet" href="/static/studio.css?v=3">
+  <link rel="stylesheet" href="/static/studio.css?v=4">
   <link rel="stylesheet" href="/static/workspace.css?v=1">
   <link rel="stylesheet" href="/static/sections.css">
-  <link rel="stylesheet" href="/static/workbench.css?v=8">
+  <link rel="stylesheet" href="/static/workbench.css?v=9">
   <link rel="stylesheet" href="/static/odyssey.css?v=1">
-  <link rel="stylesheet" href="/static/studio-plus.css?v=22">
+  <link rel="stylesheet" href="/static/studio-plus.css?v=23">
+  <link rel="stylesheet" href="/static/chat-status.css?v=1">
   <link rel="stylesheet" href="/static/compact.css?v=8">
   <link rel="stylesheet" href="/static/minions.css?v=1">
-  <link rel="stylesheet" href="/static/accounts.css?v=2">
+  <link rel="stylesheet" href="/static/ui-tokens.css?v=1">
+  <link rel="stylesheet" href="/static/accounts.css?v=3">
   <link rel="stylesheet" href="/static/remote.css?v=2">
+  <link rel="stylesheet" href="/static/settings-forms.css?v=2">
+  <link rel="stylesheet" href="/static/form-controls.css?v=1">
+  <link rel="stylesheet" href="/static/action-controls.css?v=2">
 </head>
 <body data-view="chat">
   <svg width="0" height="0" aria-hidden="true" style="position:absolute"><defs>
@@ -62,7 +67,6 @@
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
         </button>
       </div>
-
       <div class="rail-chats">
         <button id="newChatBtn" class="rail-action" type="button">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8M17 4l3 3m-10 8 4-1 7-7a2.1 2.1 0 0 0-3-3l-7 7z"/></svg>
@@ -81,7 +85,6 @@
         </div>
         <div id="studioProjectsList" hidden><p>Conectando…</p></div>
       </section>
-
       <button class="roster-toggle btn btn-sm" id="rosterToggle" type="button" aria-expanded="false" aria-controls="unitRoster">
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-team"/></svg>
         Mis minions
@@ -92,7 +95,6 @@
         <div class="mini-roster" id="miniRoster"></div>
         <button class="btn btn-sm" data-agent-add type="button">+ Agregar agente</button>
       </div>
-
       <nav class="nav-list" aria-label="Vistas">
         <button class="nav-btn is-active" data-view="chat" aria-current="page" type="button">
           <svg class="icon" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
@@ -115,7 +117,6 @@
           <span>Ajustes</span>
         </button>
       </nav>
-
       <div class="studio-toolbox"><h2>Herramientas</h2>
         <button type="button" class="studio-link" data-odyssey="library"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-memory"/></svg><span>Biblioteca</span></button>
         <button type="button" class="studio-link" data-odyssey="tasks"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-clock"/></svg><span>Tareas programadas</span></button>
@@ -132,10 +133,8 @@
           <svg class="icon icon-sm" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>
           Detener
         </button>
-
       </div>
     </aside>
-
     <!-- Main Workspace -->
     <div class="workspace">
       <header class="studio-workspace-header">
@@ -159,16 +158,13 @@
             <button class="subtab-btn is-active" data-squad-subtab="units" type="button">Unidades</button>
             <button class="subtab-btn" data-squad-subtab="quotas" type="button">Cuotas</button>
           </div>
-
           <div id="subtab-squad-units" class="subtab-panel is-visible">
             <button type="button" id="unitAlert" class="priority-strip" hidden></button>
             <div class="unit-labels" aria-hidden="true"><span id="unitCount">Unidades</span><span class="unit-status-label">Estado</span><span>5 h libres</span><span>7 d libres</span></div>
             <div id="squadGrid" class="squad-grid"></div>
           </div>
-
           <div id="subtab-squad-quotas" class="subtab-panel">
             <div id="quotasSummaryGrid" class="quotas-summary-grid"></div>
-
             <details class="panel-box" id="phaseUsagePanel">
               <summary>Consumo por fase del proyecto</summary>
               <p class="quiet-meta">Datos desde la actualización. Entrada según cada proveedor; caché y razonamiento van separados. El razonamiento puede estar incluido en salida. — significa sin dato.</p>
@@ -181,7 +177,6 @@
                 </table>
               </div>
             </details>
-
             <div class="panel-box">
               <div class="panel-head-row">
                 <div>
@@ -532,8 +527,6 @@
                 </div>
               </div>
             </details>
-
-            
           </div>
           <!-- Subtab 5A: Identity & Custom Names -->
           <div id="subtab-settings-identity" class="subtab-panel">
@@ -544,7 +537,8 @@
                   <p class="quiet-meta">Personaliza el estudio y cada unidad antes de compartir el proyecto.</p>
                 </div>
                 <div class="identity-actions"><button type="button" class="btn btn-sm" data-agent-add>+ Agregar agente</button>
-                <button id="saveBrandingBtn" class="btn btn-sm btn-primary" type="button">Guardar nombres</button></div>
+                <button id="saveBrandingBtn" class="btn btn-sm btn-primary" type="button">Guardar nombres</button>
+                <button id="discardBrandingBtn" class="btn btn-sm btn-ghost" type="button" hidden>Descartar cambios</button></div>
               </div>
               <div class="theme-studio-grid">
                 <label class="field">
@@ -568,26 +562,24 @@
                   <input id="brandSupHandle" class="field-input" type="text" placeholder="antigravity">
                 </label>
               </div>
+              <p id="brandingStatus" class="form-status" role="status"></p>
               <div id="identityUnitsGrid" class="identity-units-grid"></div>
             </div>
           </div>
-
           <!-- Subtab 5B: Theme Studio -->
           <div id="subtab-settings-themes" class="subtab-panel">
             <div class="panel-box cream-panel">
               <div class="panel-head-row">
                 <h3 class="panel-title">Estudio de temas</h3>
-                <label class="field">
-          <span class="field-label">Tema</span>
-          <select id="themeSelect" class="field-select" aria-label="Seleccionar tema visual">
-            <option value="ios-liquid-glass">iOS 27 · Liquid Glass</option>
-            <option value="sekai-eter">Sekai de Eter</option>
-            <option value="sekaipop-zzz">SekaiPop × ZZZ</option>
-            <option value="astral-hsr">Astral Express · HSR</option>
-            <option value="new-eridu">New Eridu · ZZZ</option>
-            <option value="eter-sync">.eter Wallpaper Sync</option>
-          </select>
-        </label>
+                <label class="field"><span class="field-label">Tema</span>
+                  <select id="themeSelect" class="field-select" aria-label="Seleccionar tema visual">
+                    <option value="ios-liquid-glass">iOS 27 · Liquid Glass</option>
+                    <option value="sekai-eter">Sekai de Eter</option>
+                    <option value="sekaipop-zzz">SekaiPop × ZZZ</option>
+                    <option value="astral-hsr">Astral Express · HSR</option>
+                    <option value="new-eridu">New Eridu · ZZZ</option>
+                    <option value="eter-sync">.eter Wallpaper Sync</option>
+                  </select></label>
                 <div class="inline-actions">
                   <button id="exportThemeBtn" class="btn btn-sm" type="button">Exportar JSON</button>
                   <button id="importThemeBtn" class="btn btn-sm" type="button">Importar JSON</button>
@@ -615,11 +607,12 @@
                   <span class="field-label">Velo wallpaper (<span id="tsScrimVal">0.72</span>)</span>
                   <input id="tsScrim" type="range" min="0.25" max="0.90" step="0.02" value="0.72">
                 </label>
-                <button id="saveThemeStudioBtn" class="btn btn-primary" type="button">Guardar overrides</button>
+                <button id="saveThemeStudioBtn" class="btn btn-primary" type="button" disabled>Guardar overrides</button>
+                <button id="discardThemeBtn" class="btn btn-ghost" type="button" hidden>Descartar cambios</button>
               </div>
+              <p id="themeStatus" class="form-status" role="status"></p>
             </div>
           </div>
-
           <!-- Subtab 5C: Supervisor Bridge & CLI -->
           <div id="subtab-settings-bridge" class="subtab-panel">
             <div class="panel-box">
@@ -629,7 +622,7 @@ La aprobación de planes se realiza en el chat del líder.</pre>
               <div class="bridge-key-row">
                 <label class="field bridge-key-field">
                   <span class="field-label">GEMINI_API_KEY opcional</span>
-                  <input id="geminiApiKeyInput" class="field-input" type="password" placeholder="AIza... (opcional)">
+                  <input id="geminiApiKeyInput" class="field-input" type="password" autocomplete="new-password" aria-describedby="geminiKeyHint" placeholder="AIza... (opcional)">
                 </label>
                 <label class="field bridge-model-field">
                   <span class="field-label">Modelo Gemini</span>
@@ -638,10 +631,10 @@ La aprobación de planes se realiza en el chat del líder.</pre>
                     <option value="gemini-2.5-pro">gemini-2.5-pro</option>
                   </select>
                 </label>
-                <button id="saveGeminiKeyBtn" class="btn btn-sm btn-primary" type="button">Guardar puente</button>
+                <button id="saveGeminiKeyBtn" class="btn btn-sm btn-primary" type="button" aria-describedby="geminiKeyHint">Guardar puente</button>
               </div>
+              <p id="geminiKeyHint" class="form-status"></p>
             </div>
-
             <div class="panel-box">
               <h3 class="panel-title">Referencia CLI</h3>
               <pre class="code-block">eter-swarm start                                     # Inicia el servidor en 127.0.0.1:7700
@@ -652,7 +645,6 @@ eter-swarm diff 3                                    # Ver git diff del worktree
 eter-swarm stop --all                                # Detener todas las unidades</pre>
             </div>
           </div>
-
           <!-- Subtab 5D: History -->
           <div id="subtab-settings-history" class="subtab-panel">
             <div class="panel-box">
@@ -675,7 +667,6 @@ eter-swarm stop --all                                # Detener todas las unidade
       </nav>
     </div>
   </div>
-
   <dialog id="accountDialog" aria-labelledby="accountHeading">
     <form id="accountForm" autocomplete="off">
       <header><h3 id="accountHeading">Agregar agente</h3><button type="button" class="btn btn-sm" data-dismiss aria-label="Cerrar">×</button></header>
@@ -845,13 +836,22 @@ eter-swarm stop --all                                # Detener todas las unidade
       <button id="pictureNext" type="button" aria-label="Siguiente">›</button>
     </footer>
   </dialog>
-  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true"></div>
+  <script src="/static/action-controls.js?v=1"></script>
+  <script src="/static/action-http.js?v=1"></script>
+  <script src="/static/server-actions.js?v=1"></script>
+  <script src="/static/mission-actions.js?v=1"></script>
   <script src="/static/workbench.js?v=28"></script>
   <script src="/static/odyssey.js?v=5"></script>
   <script src="/static/studio-plus.js?v=25"></script>
   <script src="/static/minions.js?v=1"></script>
   <script src="/static/accounts.js?v=2"></script>
-  <script src="/static/app.js?v=36"></script>
-  <script src="/static/remote.js?v=2"></script>
+  <script src="/static/identity.js?v=1"></script>
+  <script src="/static/theme-studio.js?v=1"></script>
+  <script src="/static/gemini-bridge.js?v=1"></script>
+  <script src="/static/remote.js?v=3"></script>
+  <script src="/static/readable-colors.js?v=1"></script>
+  <script src="/static/theme-apply.js?v=1"></script>
+  <script src="/static/app.js?v=39"></script>
 </body>
 </html>
