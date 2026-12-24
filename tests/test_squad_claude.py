@@ -61,6 +61,8 @@ def test_claude_session_comes_from_real_status_reading(monkeypatch):
 
 
 def test_active_page_opens_claude_sheet(monkeypatch, tmp_path):
+    import pwd
+
     node = shutil.which("node")
     assert node is not None
     monkeypatch.setattr(hierarchy_provider, "oc_terminal_available", lambda: True)
@@ -69,8 +71,13 @@ def test_active_page_opens_claude_sheet(monkeypatch, tmp_path):
     state = TestClient(server.app).get("/api/state").json()
     fixture = tmp_path / "state.json"
     fixture.write_text(json.dumps(state), encoding="utf-8")
-    proc = subprocess.run([node, "--test", str(ROOT / "tests/squad-claude.test.cjs")],
-                          cwd=ROOT, env={**os.environ, "SQUAD_STATE": str(fixture)},
+    env = {**os.environ, "SQUAD_STATE": str(fixture)}
+    if not env.get("SWARM_TOOLS"):
+        real_tools = Path(pwd.getpwuid(os.getuid()).pw_dir) / ".local/share/eter-swarm-tools"
+        if (real_tools / "node_modules/jsdom").exists():
+            env["SWARM_TOOLS"] = str(real_tools)
+    proc = subprocess.run([node, "--experimental-require-module", "--test", str(ROOT / "tests/squad-claude.test.cjs")],
+                          cwd=ROOT, env=env,
                           capture_output=True, text=True, timeout=120, check=False)
     assert proc.returncode == 0, proc.stdout + proc.stderr
 
