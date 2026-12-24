@@ -28,8 +28,11 @@ def isolate_application(root: Path, monkeypatch) -> None:
     monkeypatch.setattr(ollama_ops, "list_ollama_models", list)
     monkeypatch.setattr(opencode_ops, "list_opencode_models", lambda force=False: [])
 
+    import config
     import server
 
     # Import does not inspect the lock; dispatch/failover can do so later.
+    monkeypatch.setattr(config, "RECIPE_WORKER_LOCK", root / "recipe-worker.lock")
+    monkeypatch.setattr(config, "NOTIFY_BIN", None)
     monkeypatch.setattr(server, "RECIPE_WORKER_LOCK", root / "recipe-worker.lock")
     monkeypatch.setattr(server, "NOTIFY_BIN", None)

@@ -9,7 +9,7 @@ import json
 import os
 import re
 import secrets
-import shutil
+import shutil  # noqa: F401
 import sqlite3
 import subprocess
 import sys
@@ -22,13 +22,12 @@ from functools import lru_cache, wraps
 from inspect import signature
 from io import StringIO
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Any
 from urllib.parse import quote, unquote
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
 
 import agent_registry
 import attachments
@@ -54,150 +53,67 @@ import pdf_ops  # noqa: F401
 import preview_ops
 import remote_service
 import slot_runners
+import state
 import studio_references
 import studio_skills
 import swarm_browser
 import web_ops
 import worker_tools
+from config import (  # noqa: F401
+    ANTIGRAVITY_MCP_CONFIG,
+    APP_DIR,
+    ATTACHMENT_COOKIE,
+    CODEX_BIN,
+    CONFIG_FILE,
+    CONFIG_ROOT,
+    DEFAULT_BRANDING,
+    DEFAULT_SLOTS,
+    ETER_THEME_FILE,
+    GLOBAL_CODEX_MODELS,
+    HANDLE_DEFAULTS,
+    IDLE_TIMEOUT,
+    LIBRARY_DIR,
+    MENTION_RE,
+    NOTIFY_BIN,
+    PROFILES_DIR,
+    RECIPE_WORKER_LOCK,
+    RUNS_DIR,
+    SPECIALTY_DEFAULTS,
+    STATIC_DIR,
+    UPLOADS_DIR,
+    VALID_EFFORTS,
+    ensure_dirs,
+    is_recipe_worker_busy,
+    load_config,
+    profile_dir,
+    read_eter_theme,
+    save_config,
+)
+from models import (  # noqa: F401
+    ApplyPatchReq,
+    AttachmentKey,
+    BrandingReq,
+    CancelReq,
+    ChatReq,
+    ClaudeIdentityReq,
+    CustomThemeReq,
+    DocWriteReq,
+    GeminiKeyReq,
+    KanbanCreateReq,
+    KanbanPatchReq,
+    KnowledgeCreateReq,
+    KnowledgeLearnReq,
+    MissionActionReq,
+    PinDecisionReq,
+    PreviewStartReq,
+    ProjectCreateReq,
+    ProjectPatchReq,
+    SettingsReq,
+    SlotUpdateReq,
+)
 
-ANTIGRAVITY_MCP_CONFIG = Path.home() / ".gemini" / "config" / "mcp_config.json"
-
-APP_DIR = Path(__file__).resolve().parent
-STATIC_DIR = APP_DIR / "static"
-CONFIG_ROOT = Path.home() / ".config" / "eter-swarm"
-PROFILES_DIR = CONFIG_ROOT / "profiles"
-RUNS_DIR = CONFIG_ROOT / "runs"
-UPLOADS_DIR = CONFIG_ROOT / "uploads"
-LIBRARY_DIR = CONFIG_ROOT / "library"
-CONFIG_FILE = CONFIG_ROOT / "config.json"
-ETER_THEME_FILE = Path.home() / ".config" / "eter" / "theme.json"
-GLOBAL_CODEX_MODELS = Path.home() / ".codex" / "models_cache.json"
-CODEX_BIN = shutil.which("codex") or str(Path.home() / ".local" / "bin" / "codex")
-NOTIFY_BIN = shutil.which("notify-send")
-RECIPE_WORKER_LOCK = Path("/tmp/whatsapp-recetas-busy.lock")
-
-
-def is_recipe_worker_busy() -> bool:
-    """Keep recipe units reserved while the lock's owner is alive."""
-    try:
-        pid = RECIPE_WORKER_LOCK.read_text().strip()
-        if pid.isascii() and pid.isdecimal() and Path(f"/proc/{pid}").exists():
-            return True
-        # Avoid removing a lock that another worker replaced while we checked.
-        if RECIPE_WORKER_LOCK.read_text().strip() == pid:
-            RECIPE_WORKER_LOCK.unlink(missing_ok=True)
-    except OSError:
-        pass
-    return False
-
-VALID_EFFORTS = ("low", "medium", "high", "xhigh", "max", "ultra", "persistent")
-
-DEFAULT_SLOTS = [
-    {
-        "id": 1,
-        "code": "UNIT-01",
-        "name": "Astra Prime",
-        "role": "Arquitecto & Planificación",
-        "specialty": "architecture",
-        "provider": "codex",
-        "accent": "#ff5d8f",
-        "model": "",
-        "effort": "high",
-        "sandbox": "workspace-write",
-        "reserved": False,
-    },
-    {
-        "id": 2,
-        "code": "UNIT-02",
-        "name": "Hoshimi UI",
-        "role": "Frontend & Dirección Visual",
-        "specialty": "visual",
-        "provider": "codex",
-        "accent": "#f5c451",
-        "model": "",
-        "effort": "medium",
-        "sandbox": "workspace-write",
-        "reserved": True,
-    },
-    {
-        "id": 3,
-        "code": "UNIT-03",
-        "name": "Silver Core",
-        "role": "Backend & Sistemas",
-        "specialty": "coding",
-        "provider": "codex",
-        "accent": "#6ecbff",
-        "model": "",
-        "effort": "medium",
-        "sandbox": "workspace-write",
-        "reserved": False,
-    },
-    {
-        "id": 4,
-        "code": "UNIT-04",
-        "name": "Stelle QA",
-        "role": "Auditoría, Tests & Seguridad",
-        "specialty": "audit",
-        "provider": "codex",
-        "accent": "#b58bff",
-        "model": "",
-        "effort": "high",
-        "sandbox": "read-only",
-        "reserved": False,
-    },
-    {
-        "id": 5,
-        "code": "UNIT-05",
-        "name": "Bangboo Ops",
-        "role": "Docs, Git & Automatización",
-        "specialty": "ops",
-        "provider": "codex",
-        "accent": "#4de3a6",
-        "model": "",
-        "effort": "low",
-        "sandbox": "workspace-write",
-        "reserved": False,
-    },
-    {
-        "id": 6,
-        "code": "UNIT-06",
-        "name": "Fairy Local",
-        "role": "Agente Local & Co-piloto $0 (RTX 3050)",
-        "specialty": "local",
-        "provider": "ollama",
-        "accent": "#98f5c7",
-        "model": "",
-        "effort": "medium",
-        "sandbox": "workspace-write",
-        "reserved": False,
-    },
-    {
-        "id": 7,
-        "code": "UNIT-07",
-        "name": "OpenCode Go",
-        "role": "Multi-Modelo Cloud · OpenCode Go",
-        "specialty": "coding",
-        "provider": "opencode",
-        "accent": "#38bdf8",
-        "model": "opencode-go/deepseek-v4-pro",
-        "effort": "medium",
-        "sandbox": "workspace-write",
-        "reserved": False,
-    },
-]
-
-SPECIALTY_DEFAULTS = {1: "architecture", 2: "visual", 3: "coding", 4: "audit", 5: "ops", 6: "local", 7: "coding"}
-HANDLE_DEFAULTS = {1: "astra", 2: "hoshimi", 3: "silver", 4: "stelle", 5: "blade", 6: "fairy", 7: "opencode"}
-DEFAULT_BRANDING = {
-    "app_name": ".eter Swarm",
-    "app_subtitle": "5 Codex · Go · 1 Local",
-    "user_name": "Eter",
-    "supervisor_name": "Antigravity",
-    "supervisor_handle": "antigravity",
-}
-_QUOTA_CACHE: dict[int, tuple[float, dict[str, Any]]] = {}
-# Only dashboard refreshes can reuse a directory scan. Routing always checks disk.
-_QUOTA_SCANS: dict[int, tuple[Path, float]] = {}
+_QUOTA_CACHE = state.QUOTA_CACHE
+_QUOTA_SCANS = state.QUOTA_SCANS
 
 
 def unit_access(slot: dict[str, Any]) -> dict[str, Any]:
@@ -349,88 +265,6 @@ def read_slot_quota(
             continue
     _QUOTA_CACHE[sid] = (mtime, result)
     return _apply_quota_resets(result)
-
-
-def ensure_dirs() -> None:
-    for d in (CONFIG_ROOT, PROFILES_DIR, RUNS_DIR, UPLOADS_DIR, LIBRARY_DIR, git_ops.WORKTREES_DIR):
-        d.mkdir(parents=True, exist_ok=True)
-    for slot in DEFAULT_SLOTS:
-        if slot["provider"] == "codex":
-            (PROFILES_DIR / f"slot-{slot['id']}").mkdir(parents=True, exist_ok=True)
-    db.init_db(default_cwd=str(APP_DIR))
-    docs_ops.ensure_global_context()
-
-
-def load_config() -> dict[str, Any]:
-    ensure_dirs()
-    if CONFIG_FILE.exists():
-        try:
-            data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
-            if isinstance(data, dict) and isinstance(data.get("slots"), list):
-                changed = False
-                existing_ids = {s.get("id") for s in data["slots"]}
-                for s in data["slots"]:
-                    if "specialty" not in s:
-                        s["specialty"] = SPECIALTY_DEFAULTS.get(s.get("id"), "coding")
-                        changed = True
-                    if "provider" not in s:
-                        s["provider"] = "ollama" if s.get("id") == 6 else "codex"
-                        changed = True
-                    if "reserved" not in s:
-                        s["reserved"] = (s.get("id") == 2)
-                        changed = True
-                    if "handle" not in s or not str(s.get("handle") or "").strip():
-                        s["handle"] = HANDLE_DEFAULTS.get(s.get("id"), f"unit{s.get('id')}")
-                        changed = True
-                if 7 not in existing_ids:
-                    data["slots"].append({**DEFAULT_SLOTS[6], "handle": HANDLE_DEFAULTS[7]})
-                    changed = True
-                if "branding" not in data or not isinstance(data.get("branding"), dict):
-                    data["branding"] = dict(DEFAULT_BRANDING)
-                    changed = True
-                else:
-                    for bk, bv in DEFAULT_BRANDING.items():
-                        if bk not in data["branding"]:
-                            data["branding"][bk] = bv
-                            changed = True
-                if "quality_gates" not in data:
-                    data["quality_gates"] = []
-                    changed = True
-                if "active_project_id" not in data:
-                    data["active_project_id"] = db.DEFAULT_PROJECT_ID
-                    changed = True
-                if "custom_theme" not in data:
-                    data["custom_theme"] = {}
-                    changed = True
-                if changed:
-                    save_config(data)
-                return data
-        except (OSError, ValueError):
-            pass
-    cfg = {
-        "theme": "sekai-eter",
-        "custom_theme": {},
-        "branding": dict(DEFAULT_BRANDING),
-        "active_project_id": db.DEFAULT_PROJECT_ID,
-        "default_cwd": str(APP_DIR),
-        "quality_gates": [],
-        "slots": [{**s, "handle": HANDLE_DEFAULTS.get(s["id"], f"unit{s['id']}")} for s in DEFAULT_SLOTS if s["id"] != 6],
-    }
-    save_config(cfg)
-    return cfg
-
-
-def save_config(cfg: dict[str, Any]) -> None:
-    ensure_dirs()
-    tmp = CONFIG_FILE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(CONFIG_FILE)
-
-
-def profile_dir(slot_id: int) -> Path:
-    d = PROFILES_DIR / f"slot-{slot_id}"
-    d.mkdir(parents=True, exist_ok=True)
-    return d
 
 
 def codex_command(
@@ -843,7 +677,6 @@ class SlotRuntime:
 
 
 # Silence, not elapsed run time, determines when the watchdog fires.
-IDLE_TIMEOUT = 30 * 60
 
 
 async def _terminate_process(proc) -> None:
@@ -1654,18 +1487,10 @@ class SwarmHub:
 parse_codex_jsonl = slot_runners.parse_codex_jsonl
 
 
-def read_eter_theme() -> dict[str, str]:
-    if ETER_THEME_FILE.exists():
-        try:
-            return json.loads(ETER_THEME_FILE.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            pass
-    return {"name": "evernight", "c1": "#c08cf2", "c2": "#8ea3ff", "c3": "#ff75ac", "border": "#c8b6ff"}
-
-
 hub = SwarmHub()
 fairy_ops = fairy_control.Control(hub,CONFIG_ROOT,CODEX_BIN,profile_dir,read_slot_quota,is_recipe_worker_busy)
 rounds = fairy_rounds.Rounds(fairy_ops, Path.home() / "proyectos/fairy-mando")
+state.register_singletons(hub, fairy_ops, rounds)
 
 
 async def clean_temporary_attachments():
@@ -1768,137 +1593,9 @@ async def _no_stale_static_cache(request: Request, call_next):
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
-class SlotUpdateReq(BaseModel):
-    name: str | None = None
-    handle: str | None = None
-    role: str | None = None
-    specialty: str | None = None
-    model: str | None = None
-    effort: str | None = None
-    sandbox: str | None = None
-    accent: str | None = None
-    reserved: bool | None = None
-
-
-class BrandingReq(BaseModel):
-    app_name: str | None = None
-    app_subtitle: str | None = None
-    user_name: str | None = None
-    supervisor_name: str | None = None
-    supervisor_handle: str | None = None
-
-
-class ApplyPatchReq(BaseModel):
-    commit_message: str | None = None
-
-
-class KanbanCreateReq(BaseModel):
-    title: str = Field(..., min_length=1)
-    prompt: str = Field(..., min_length=1)
-    slot_id: int = 1
-    depends_on: str = ""
-    cwd: str | None = None
-    use_worktree: bool = True
-
-
-class KanbanPatchReq(BaseModel):
-    column_name: str | None = None
-    slot_id: int | None = None
-    depends_on: str | None = None
-    title: str | None = None
-    prompt: str | None = None
-
-
-class ProjectCreateReq(BaseModel):
-    name: str = Field(..., min_length=1)
-    cwd: str = Field(..., min_length=1)
-    quality_gates: list[str] = Field(default_factory=list)
-    inject_context: bool = True
-    create_dir: bool = True
-
-
-class ProjectPatchReq(BaseModel):
-    name: str | None = None
-    cwd: str | None = None
-    quality_gates: list[str] | None = None
-    inject_context: bool | None = None
-
-
-class DocWriteReq(BaseModel):
-    doc_name: str = Field(..., min_length=1)
-    content: str
-
-
-AttachmentKey = Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]
-
-
-class ChatReq(BaseModel):
-    chat_model: str | None = Field(default=None, min_length=1, max_length=160)
-    chat_effort: str | None = Field(default=None, min_length=1, max_length=40)
-    agent_id: agent_registry.AgentId | None = None
-    model_config = {"extra": "forbid", "strict": True}
-    project_id: str | None = None
-    message: str = Field(..., min_length=1, max_length=100000)
-    action: Literal["message", "approve"] = "message"
-    mode: Literal["chat", "agent"] = "agent"
-    thread_id: str = "main"
-    plan_id: str | None = None
-    revision: int | None = Field(default=None, ge=1)
-    allow_write: bool = False
-    allow_network: bool = False
-    allow_admin: bool = False
-    images: list[str] = Field(default_factory=list, max_length=8)
-    attachment_ids: list[AttachmentKey] = Field(default_factory=list, max_length=attachments.MAX_FILES)
-    send_key: AttachmentKey | None = None
-
-
-class CancelReq(BaseModel):
-    project_id: str
-
-
-class GeminiKeyReq(BaseModel):
-    api_key: str = ""
-    model: str = "gemini-2.5-flash"
-
-
-class KnowledgeCreateReq(BaseModel):
-    topic: str = Field(..., min_length=1)
-    summary: str = Field(..., min_length=1)
-    sources: list[dict[str, str]] = Field(default_factory=list)
-    tags: str = "manual"
-    origin: str = "user-pin"
-
-
-class KnowledgeLearnReq(BaseModel):
-    topic: str = Field(..., min_length=2)
-
-
-class PinDecisionReq(BaseModel):
-    title: str = "Decisión de Chat"
-    content: str = Field(..., min_length=1)
-
-
-class PreviewStartReq(BaseModel):
-    command: str | None = None
-
-
-class CustomThemeReq(BaseModel):
-    overrides: dict[str, str] = Field(default_factory=dict)
-
-
-class SettingsReq(BaseModel):
-    theme: str | None = None
-    default_cwd: str | None = None
-    quality_gates: list[str] | None = None
-    opencode_go_monthly_usd: float | None = None
-
-
 @app.get("/")
 async def index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html")
-
-
-MENTION_RE = re.compile(r"@([a-zA-Z0-9_-]+)")
 
 
 def parse_chat_mentions(
@@ -1996,7 +1693,6 @@ async def api_chat_content(message_id: str, project_id: str) -> dict[str, str]:
     return {"content": content}
 
 
-ATTACHMENT_COOKIE = "swarm_attachment_session"
 
 
 def attachment_owner(request: Request | None):
@@ -2176,14 +1872,6 @@ async def api_chat_send(req: ChatReq, request: Request = None) -> dict[str, Any]
     return await hub.coordinator.submit(project, req)
 
 
-class MissionActionReq(BaseModel):
-    model_config = {"extra": "forbid", "strict": True}
-    project_id: str
-    thread_id: str
-    plan_id: str
-    revision: int = Field(ge=1)
-
-
 @app.post("/api/orchestration/resume")
 async def resume_mission(req: MissionActionReq, request: Request):
     attachment_owner(request)
@@ -2296,13 +1984,6 @@ async def api_get_upload(fname: str) -> FileResponse:
             or target.parent != UPLOADS_DIR.resolve() or not target.is_file()):
         raise HTTPException(status_code=404, detail="Imagen no encontrada")
     return FileResponse(target)
-
-
-class ClaudeIdentityReq(BaseModel):
-    model_config = {"extra": "forbid", "strict": True, "str_strip_whitespace": True}
-    name: str = Field(min_length=1, max_length=80)
-    handle: str = Field(min_length=1, max_length=65)
-    role: str = Field(min_length=1, max_length=140)
 
 
 @app.patch("/api/branding/claude")
