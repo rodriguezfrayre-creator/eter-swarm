@@ -741,8 +741,11 @@ class Coordinator:
         if studio_skills.intent(req.message):
             raise RuntimeError("Cancela el plan antes de proponer una instalación.")
         revised = dict(flow, allow_admin=getattr(req,"allow_admin",False), allow_write=req.allow_write, allow_network=req.allow_network, roles=dict(flow["roles"]))
-        if revised.get("allow_admin") and any(s>=9 for s in [flow["leader_id"], *flow["roles"].values()]):
-            raise RuntimeError("Inicia una misión administrativa independiente con las unidades del sistema.")
+        if revised.get("allow_admin"):
+            if flow["leader_id"] >= 9:
+                raise RuntimeError("Inicia una misión administrativa independiente con las unidades del sistema.")
+            revised["roles"] = {r: i for r, i in revised["roles"].items() if i < 9}
+            revised["personal_accounts"] = []
         if req.attachment_ids or req.images:
             revised["roles"] = {r: i for r, i in revised["roles"].items() if i != 7}
         if flow.get("strategy")=="Flash":
