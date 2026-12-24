@@ -143,6 +143,8 @@ body[data-view=docs] #view-docs.is-visible {display:block}
   body .workspace .work-tabs {grid-template-columns:repeat(5,minmax(0,1fr));width:100%;margin:0;padding:5px 6px max(7px,env(safe-area-inset-bottom));border-radius:0;background:var(--bg-inset);border-top:1px solid var(--border-hairline)}
   body .workspace .work-tabs button {min-width:0;min-height:50px;border-radius:11px;font-size:12px;padding:3px 0}
   body .workspace .work-tabs button[aria-current] {background:var(--accent-soft)}
+  body[data-general] #view-chat #chatFeed .ask-again {min-height:44px;display:inline-flex;align-items:center}
+  #view-chat #composerTools .tool-short {min-width:44px;min-height:44px;justify-content:center}
   body #showProgressBtn {order:-1}
   body #quickChat {order:-2}
   #mainContent .priority-strip {padding:12px;gap:12px;margin-bottom:12px;font-size:12px}

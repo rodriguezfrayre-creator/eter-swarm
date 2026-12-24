@@ -196,3 +196,10 @@
   background: var(--accent-soft, var(--sekai-cream-soft));
   color: var(--text-primary, var(--sekai-ink));
 }
+
+/* Escritorio (>=1024px): desplazar .work-tabs para no cubrir la cabecera del Cuaderno */
+@media (min-width: 1024px) {
+  body .workspace:has(#notebookPanel:not([hidden])) .work-tabs {
+    right: calc(var(--notebook-width, 340px) + var(--studio-gutter, 20px));
+  }
+}
