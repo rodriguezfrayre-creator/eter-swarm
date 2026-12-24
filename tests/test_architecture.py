@@ -16,6 +16,7 @@ LAYERED_MODULES = [
     "state.py",
     "slot_catalog.py",
     "slot_runtime.py",
+    "arch_gate.py",
     "slot_runners.py",
     "runner_ollama.py",
     "runner_opencode.py",

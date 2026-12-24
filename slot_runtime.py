@@ -16,6 +16,7 @@ from io import StringIO
 from pathlib import Path
 from typing import Any
 
+import arch_gate
 import db
 import ollama_ops
 import opencode_ops
@@ -111,6 +112,7 @@ def run_quality_gates(cwd: Path, commands: list[str]) -> list[dict[str, Any]]:
                     "output": str(exc),
                 }
             )
+    results.extend(arch_gate.run_architecture_gates(Path(cwd)))
     return results
 
 

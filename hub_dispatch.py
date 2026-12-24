@@ -11,6 +11,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
+import arch_gate
 import chat_access
 import db
 import docs_ops
@@ -203,6 +204,8 @@ class HubDispatchMixin:
 
         if scfg.get("provider") in ("codex", "opencode"):
             effective_prompt = chat_access.swarm_context(scfg) + "\n\n" + effective_prompt
+        if not resume_tid:
+            effective_prompt = arch_gate.inject_modularity_rules(effective_prompt, eff_cwd)
 
         if kanban_id:
             db.update_kanban_fields(kanban_id, column_name="running", run_id=run_id, slot_id=slot_id)

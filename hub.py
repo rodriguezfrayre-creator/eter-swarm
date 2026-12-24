@@ -7,6 +7,7 @@ import asyncio
 from fastapi import WebSocket
 
 import agent_registry
+import arch_gate
 import chat_access
 import db
 import hierarchy
@@ -78,6 +79,8 @@ class SwarmHub(HubDispatchMixin, HubOpsMixin):
         return state.resolve("read_slot_models", read_slot_models)(self.get_slot_cfg(sid))
 
     async def hierarchy_turn(self, sid, **kwargs):
+        workspace_cwd = kwargs.get("cwd") or (self.active_project().get("cwd") if not kwargs.get("web_chat") else "")
+        kwargs["system"] = arch_gate.inject_modularity_rules(kwargs.get("system", ""), workspace_cwd)
         if sid >= 9:
             return await agent_registry.turn(self, sid, **kwargs)
         slot = chat_access.claude_identity(self) if sid == chat_access.CLAUDE else self.get_slot_cfg(sid)
