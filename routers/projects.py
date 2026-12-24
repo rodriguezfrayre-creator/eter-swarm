@@ -7,6 +7,8 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException
 
+from models import CustomThemeReq, DocWriteReq, ProjectCreateReq, ProjectPatchReq
+
 
 def build_router(srv: Any) -> APIRouter:
     router = APIRouter()
@@ -56,7 +58,7 @@ def build_router(srv: Any) -> APIRouter:
         }
 
     @router.post("/api/projects")
-    async def api_projects_create(req: srv.ProjectCreateReq) -> dict[str, Any]:
+    async def api_projects_create(req: ProjectCreateReq) -> dict[str, Any]:
         target_path = Path(req.cwd.strip()).expanduser()
         if target_path.exists() and not target_path.is_dir():
             raise HTTPException(status_code=400, detail="La ruta indicada es un archivo, no una carpeta")
@@ -99,7 +101,7 @@ def build_router(srv: Any) -> APIRouter:
         return {"ok": True, "active": proj}
 
     @router.patch("/api/projects/{project_id}")
-    async def api_projects_patch(project_id: str, req: srv.ProjectPatchReq) -> dict[str, Any]:
+    async def api_projects_patch(project_id: str, req: ProjectPatchReq) -> dict[str, Any]:
         proj = srv.db.get_project(project_id)
         if not proj:
             raise HTTPException(status_code=404, detail="Proyecto no encontrado")
@@ -145,7 +147,7 @@ def build_router(srv: Any) -> APIRouter:
         }
 
     @router.post("/api/docs")
-    async def api_docs_write(req: srv.DocWriteReq) -> dict[str, Any]:
+    async def api_docs_write(req: DocWriteReq) -> dict[str, Any]:
         proj = srv.hub.active_project()
         try:
             res = srv.docs_ops.write_doc(proj["id"], req.doc_name, req.content)
@@ -155,7 +157,7 @@ def build_router(srv: Any) -> APIRouter:
         return res
 
     @router.post("/api/theme/custom")
-    async def api_custom_theme(req: srv.CustomThemeReq) -> dict[str, Any]:
+    async def api_custom_theme(req: CustomThemeReq) -> dict[str, Any]:
         allowed = {"accent", "accent2", "bgCanvas", "radiusPanel", "scrimOpacity"}
         cleaned = {k: str(v).strip() for k, v in (req.overrides or {}).items() if k in allowed and str(v).strip()}
         srv.hub.config["custom_theme"] = cleaned

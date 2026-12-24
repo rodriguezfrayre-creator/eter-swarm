@@ -10,6 +10,8 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+from models import KnowledgeCreateReq, KnowledgeLearnReq
+
 
 class LibraryUploadReq(BaseModel):
     filename: str = Field(..., min_length=1)
@@ -24,7 +26,7 @@ def build_router(srv: Any) -> APIRouter:
         return {"entries": srv.db.list_knowledge_entries(60)}
 
     @router.post("/api/knowledge")
-    async def api_knowledge_add(req: srv.KnowledgeCreateReq) -> dict[str, Any]:
+    async def api_knowledge_add(req: KnowledgeCreateReq) -> dict[str, Any]:
         entry = srv.hub.save_consolidated_knowledge(
             topic=req.topic,
             summary=req.summary,
@@ -36,7 +38,7 @@ def build_router(srv: Any) -> APIRouter:
         return {"ok": True, "entry": entry}
 
     @router.post("/api/knowledge/learn")
-    async def api_knowledge_learn(req: srv.KnowledgeLearnReq) -> dict[str, Any]:
+    async def api_knowledge_learn(req: KnowledgeLearnReq) -> dict[str, Any]:
         """One-click web research + synthesize + persist into Fairy's knowledge base."""
         topic = req.topic.strip()
         loop = asyncio.get_running_loop()

@@ -5,6 +5,8 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException
 
+from models import KanbanCreateReq, KanbanPatchReq
+
 
 def build_router(srv: Any) -> APIRouter:
     router = APIRouter()
@@ -15,7 +17,7 @@ def build_router(srv: Any) -> APIRouter:
         return {"tasks": srv.db.list_kanban(project_id=proj["id"])}
 
     @router.post("/api/kanban")
-    async def api_kanban_create(req: srv.KanbanCreateReq) -> dict[str, Any]:
+    async def api_kanban_create(req: KanbanCreateReq) -> dict[str, Any]:
         proj = srv.hub.active_project()
         task = srv.db.upsert_kanban(
             {
@@ -35,7 +37,7 @@ def build_router(srv: Any) -> APIRouter:
         return task
 
     @router.patch("/api/kanban/{task_id}")
-    async def api_kanban_patch(task_id: str, req: srv.KanbanPatchReq) -> dict[str, Any]:
+    async def api_kanban_patch(task_id: str, req: KanbanPatchReq) -> dict[str, Any]:
         updates = {k: v for k, v in req.model_dump().items() if v is not None}
         task = srv.db.update_kanban_fields(task_id, **updates)
         if not task:

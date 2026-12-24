@@ -6,9 +6,30 @@ from typing import Any
 
 from fastapi import APIRouter, FastAPI
 
-from routers import kanban, library, pc_tools, projects, slots, supervisor
+from routers import (
+    chat,
+    kanban,
+    library,
+    pc_tools,
+    projects,
+    slots,
+    supervisor,
+    system,
+    ws,
+)
 
-__all__ = ["kanban", "library", "mount_all", "pc_tools", "projects", "slots", "supervisor"]
+__all__ = [
+    "chat",
+    "kanban",
+    "library",
+    "mount_all",
+    "pc_tools",
+    "projects",
+    "slots",
+    "supervisor",
+    "system",
+    "ws",
+]
 
 
 def _attach_flat(app: FastAPI, srv: Any, router: APIRouter) -> None:
@@ -16,10 +37,11 @@ def _attach_flat(app: FastAPI, srv: Any, router: APIRouter) -> None:
     for route in router.routes:
         app.router.routes.append(route)
         endpoint = getattr(route, "endpoint", None)
-        if endpoint is not None and getattr(endpoint, "__name__", "").startswith("api_"):
-            setattr(srv, endpoint.__name__, endpoint)
+        name = getattr(endpoint, "__name__", "")
+        if endpoint is not None and name and not hasattr(srv, name):
+            setattr(srv, name, endpoint)
 
 
 def mount_all(app: FastAPI, srv: Any) -> None:
-    for mod in (pc_tools, projects, supervisor, library, kanban, slots):
+    for mod in (system, chat, pc_tools, projects, supervisor, library, kanban, slots, ws):
         _attach_flat(app, srv, mod.build_router(srv))

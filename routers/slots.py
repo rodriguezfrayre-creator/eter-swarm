@@ -9,12 +9,14 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException
 
+from models import ApplyPatchReq, PreviewStartReq, SlotUpdateReq
+
 
 def build_router(srv: Any) -> APIRouter:
     router = APIRouter()
 
     @router.post("/api/slots/{slot_id}/preview/start")
-    async def api_preview_start(slot_id: int, req: srv.PreviewStartReq | None = None) -> dict[str, Any]:
+    async def api_preview_start(slot_id: int, req: PreviewStartReq | None = None) -> dict[str, Any]:
         rt = srv.hub.runtimes.get(slot_id)
         if not rt:
             raise HTTPException(status_code=404, detail="Slot no existe")
@@ -36,7 +38,7 @@ def build_router(srv: Any) -> APIRouter:
         return info
 
     @router.patch("/api/slots/{slot_id}")
-    async def api_update_slot(slot_id: int, req: srv.SlotUpdateReq) -> dict[str, Any]:
+    async def api_update_slot(slot_id: int, req: SlotUpdateReq) -> dict[str, Any]:
         scfg = srv.hub.get_slot_cfg(slot_id)
         if req.handle and srv.agent_registry.agents(srv.hub):
             srv.agent_registry.check_handle(srv.hub, re.sub(r"[^a-zA-Z0-9_-]+", "", req.handle), slot_id)
@@ -146,7 +148,7 @@ def build_router(srv: Any) -> APIRouter:
         return info
 
     @router.post("/api/slots/{slot_id}/worktree/apply")
-    async def api_apply_worktree(slot_id: int, req: srv.ApplyPatchReq | None = None) -> dict[str, Any]:
+    async def api_apply_worktree(slot_id: int, req: ApplyPatchReq | None = None) -> dict[str, Any]:
         rt = srv.hub.runtimes.get(slot_id)
         if rt and rt.worktree_path and rt.project_id != srv.hub.active_project()["id"]:
             raise HTTPException(409, "El worktree no pertenece al proyecto activo.")

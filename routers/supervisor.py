@@ -6,6 +6,8 @@ from typing import Any
 
 from fastapi import APIRouter
 
+from models import GeminiKeyReq
+
 
 def build_router(srv: Any) -> APIRouter:
     router = APIRouter()
@@ -55,7 +57,7 @@ def build_router(srv: Any) -> APIRouter:
             await srv.hub.broadcast({"type": "state", "state": srv.hub.snapshot()})
 
     @router.post("/api/supervisor/gemini-key")
-    async def api_supervisor_gemini_key(req: srv.GeminiKeyReq) -> dict[str, Any]:
+    async def api_supervisor_gemini_key(req: GeminiKeyReq) -> dict[str, Any]:
         srv.hub.config["gemini_api_key"] = req.api_key.strip()
         srv.hub.config["gemini_model"] = req.model.strip() or "gemini-2.5-flash"
         srv.save_config(srv.hub.config)
