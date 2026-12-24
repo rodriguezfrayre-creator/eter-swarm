@@ -1091,124 +1091,8 @@
     });
   }
 
-  function renderMarkdown(raw) {
-    if (!raw) return "";
-    const text = String(raw);
-    const codeBlocks = [];
-    const withPlaceholders = text.replace(/```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g, (_, lang, code) => {
-      const idx = codeBlocks.length;
-      codeBlocks.push(`<pre><code>${escapeHtml(code.replace(/\n$/, ""))}</code></pre>`);
-      return `\u0000CODEBLOCK_${idx}\u0000`;
-    });
-
-    const formatInline = (line) => {
-      let s = escapeHtml(line);
-      s = s.replace(/`([^`\n]+)`/g, "<code>$1</code>");
-      s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-      s = s.replace(/(^|[^\*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
-      s = s.replace(
-        /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
-        '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>'
-      );
-      s = s.replace(
-        /(^|[\s(>])(https?:\/\/[^\s<)]+)/g,
-        '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>'
-      );
-      return s;
-    };
-
-    const lines = withPlaceholders.split("\n");
-    const tableCells = (line) => {
-      const trimmed = line.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "");
-      return trimmed.split(/(?<!\\)\|/).map(cell => cell.trim().replace(/\\\|/g, "|"));
-    };
-    const htmlParts = [];
-    let inUl = false;
-    let inOl = false;
-
-    const closeLists = () => {
-      if (inUl) {
-        htmlParts.push("</ul>");
-        inUl = false;
-      }
-      if (inOl) {
-        htmlParts.push("</ol>");
-        inOl = false;
-      }
-    };
-
-    for (let index = 0; index < lines.length; index++) {
-      const trimmed = lines[index].trim();
-      if (!trimmed) {
-        closeLists();
-        continue;
-      }
-      const cbMatch = trimmed.match(/^\u0000CODEBLOCK_(\d+)\u0000$/);
-      if (cbMatch) {
-        closeLists();
-        htmlParts.push(codeBlocks[Number(cbMatch[1])] || "");
-        continue;
-      }
-      if (trimmed.includes("|") && lines[index + 1]?.includes("|")) {
-        const headings = tableCells(trimmed);
-        const separators = tableCells(lines[index + 1]);
-        if (headings.length === separators.length && separators.every(cell => /^:?-{3,}:?$/.test(cell))) {
-          closeLists();
-          const alignments = separators.map(cell =>
-            cell.endsWith(":") ? (cell.startsWith(":") ? "center" : "right") : "left"
-          );
-          const renderRow = (cells, tag) => headings.map((_, column) =>
-            `<${tag}${tag === "th" ? ' scope="col"' : ""} style="text-align:${alignments[column]}">${formatInline(cells[column] || "")}</${tag}>`
-          ).join("");
-          htmlParts.push(`<table tabindex="0"><thead><tr>${renderRow(headings, "th")}</tr></thead><tbody>`);
-          index++;
-          while (lines[index + 1]?.includes("|")) {
-            const row = lines[index + 1].trim();
-            if (/^(?:#{1,6}\s|[-*•]\s|\d+[.)]\s)/.test(row)) break;
-            htmlParts.push(`<tr>${renderRow(tableCells(row), "td")}</tr>`);
-            index++;
-          }
-          htmlParts.push("</tbody></table>");
-          continue;
-        }
-      }
-      const ulMatch = trimmed.match(/^[-*•]\s+(.+)$/);
-      if (ulMatch) {
-        if (inOl) {
-          htmlParts.push("</ol>");
-          inOl = false;
-        }
-        if (!inUl) {
-          htmlParts.push("<ul>");
-          inUl = true;
-        }
-        htmlParts.push(`<li>${formatInline(ulMatch[1])}</li>`);
-        continue;
-      }
-      const olMatch = trimmed.match(/^\d+[.)]\s+(.+)$/);
-      if (olMatch) {
-        if (inUl) {
-          htmlParts.push("</ul>");
-          inUl = false;
-        }
-        if (!inOl) {
-          htmlParts.push("<ol>");
-          inOl = true;
-        }
-        htmlParts.push(`<li>${formatInline(olMatch[1])}</li>`);
-        continue;
-      }
-      closeLists();
-      const hMatch = trimmed.match(/^#{1,4}\s+(.+)$/);
-      if (hMatch) {
-        htmlParts.push(`<p><strong>${formatInline(hMatch[1])}</strong></p>`);
-      } else {
-        htmlParts.push(`<p>${formatInline(trimmed)}</p>`);
-      }
-    }
-    closeLists();
-    return htmlParts.join("");
-  }
+  // Markdown centralizado en static/markdown.js (Fase 3).
+  const renderMarkdown = window.markdownRender;
 
   function renderKnowledge() {
     if (!state.data || !els.knowledgeList) return;
@@ -2237,6 +2121,7 @@
     renderMiniRoster();
     renderActivePanel();
     if (document.getElementById("quotaSheet")?.open) workbench.refreshQuotas();
+    notebook.refresh();
   }
 
   function isChatNearBottom() {
@@ -2832,96 +2717,11 @@
   });
 
   // Keep unsaved edits isolated per project and document across live refreshes.
-  const drafts = new Map();
-  const fileKey = () => JSON.stringify([state.data?.active_project?.id, state.activeDoc]);
-  const docSearch = document.getElementById("docSearch");
-  const docRead = document.getElementById("memoryRead");
-  const editDoc = document.getElementById("toggleDocEditor");
-  const saveDoc = document.getElementById("saveDocBtn");
-  let editingFile = "", renderedFile, renderedText;
-  const folded = text => text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-  function filterDocs() {
-    const q = folded(docSearch.value.trim());
-    let count = 0;
-    document.querySelectorAll("#docTabs [data-doc]").forEach(button => {
-      const file = button.dataset.doc;
-      button.hidden = Boolean(q) && !folded(button.textContent + " " + file + " " + (state.data?.docs?.[file] || "")).includes(q);
-      if (!button.hidden) count++;
-    });
-    document.getElementById("docEmpty").hidden = count !== 0;
-  }
-  function renderMemory() {
-    const key = fileKey();
-    const doc = drafts.get(key) ?? state.data?.docs?.[state.activeDoc] ?? "";
-    const editing = editingFile === key;
-    document.getElementById("memoryFile").textContent = state.activeDoc + (drafts.has(key) ? " · Borrador" : "");
-    editDoc.textContent = editing ? "Vista previa" : "Editar";
-    docRead.hidden = editing;
-    els.docEditor.hidden = saveDoc.hidden = !editing;
-    if (els.docEditor.value !== doc) els.docEditor.value = doc;
-    if (!editing && (renderedFile !== key || renderedText !== doc)) {
-      docRead.innerHTML = doc ? renderMarkdown(doc) : "<p>Documento vacío. Pulsa Editar para empezar.</p>";
-      if (renderedFile !== key) docRead.scrollTop = 0;
-      renderedFile = key;
-      renderedText = doc;
-    }
-    filterDocs();
-  }
-  function memorySection(section) {
-    updateSelection("[data-memory]", "memory", section);
-    document.getElementById("memoryDocuments").hidden = section !== "documents";
-    const resources = document.getElementById("memoryResources");
-    resources.hidden = section === "documents";
-    resources.dataset.section = section;
-  }
-  document.querySelectorAll("[data-memory]").forEach(b => b.onclick = () => memorySection(b.dataset.memory));
-  docSearch.oninput = filterDocs;
-  editDoc.onclick = () => {
-    editingFile = editingFile === fileKey() ? "" : fileKey();
-    renderMemory();
-    if (editingFile) els.docEditor.focus();
-  };
-  els.docEditor.oninput = () => {
-    drafts.set(fileKey(), els.docEditor.value);
-    document.getElementById("memoryFile").textContent = state.activeDoc + " · Borrador";
-  };
-  document.querySelectorAll("#docTabs [data-doc]").forEach(b => {
-    b.onclick = () => {
-      state.activeDoc = b.dataset.doc;
-      editingFile = drafts.has(fileKey()) ? fileKey() : "";
-      document.querySelectorAll("#docTabs [data-doc]").forEach(button => {
-        button.classList.toggle("is-selected", button === b);
-        button.setAttribute("aria-pressed", String(button === b));
-      });
-      renderMemory();
-    };
-  });
-  saveDoc.addEventListener("click", async () => {
-    const doc_name = state.activeDoc, content = els.docEditor.value, key = fileKey();
-    try {
-      await api("/api/docs", {method:"POST", key:["docs",key], body:JSON.stringify({doc_name, content})}, () => fileKey() === key && saveDoc);
-      if (drafts.get(key) === content) drafts.delete(key);
-      if (key === fileKey()) {
-        (state.data.docs ??= {})[doc_name] = content;
-        if (!drafts.has(key)) editingFile = "";
-        renderMemory();
-      }
-      showToast(doc_name + " guardado");
-    } catch (err) {
-      showToast(err.message);
-    }
-  });
-
-  els.injectContextToggle.addEventListener("change", api.handle(async () => {
-    const pid = currentProject(), inject_context = els.injectContextToggle.checked;
-    if (!pid) return;
-    try {
-      await api(`/api/projects/${pid}`, {method:"PATCH", body:JSON.stringify({inject_context})},
-        () => currentProject() === pid && els.injectContextToggle);
-      if (currentProject() === pid) state.data.active_project.inject_context = inject_context;
-      showToast(inject_context ? "Memoria habilitada para el líder" : "Inyección de memoria pausada");
-    } finally { renderProjectsAndDocs(); }
-  }));
+  // Editor de documentos extraído a static/app-memory.js (Fase 3).
+  const memoryEditor = window.createMemoryEditor({ state, els, api, renderMarkdown, showToast, currentProject, updateSelection, renderProjectsAndDocs });
+  const renderMemory = memoryEditor.renderMemory;
+  const memorySection = memoryEditor.memorySection;
+  const docSearch = memoryEditor.docSearch;
 
   // Each plan carries its own permission. Keep the next plan's default separate.
   try {
@@ -3330,6 +3130,8 @@
   }
   const minions = window.createMinions({enterMinion, squadUnits, escapeHtml, api, closeStudioDrawer,
     badge:workbench.badge, showToast, openFocusSlot});
+  // Cuaderno lateral (Fase 3 · Propuesta A): lee los documentos del proyecto.
+  const notebook = window.createNotebook({ state, api, escapeHtml, renderMarkdown, showToast });
   els.miniRoster.onclick = event => {
     const button = event.target.closest("[data-jump-slot]");
     if (button) openFocusSlot(Number(button.dataset.jumpSlot));

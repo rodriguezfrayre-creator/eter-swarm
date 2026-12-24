@@ -60,7 +60,7 @@
 /* Fondo wallpaper con velo oscuro calmado */
 [data-theme="sekai-eter"] body {
   font-family: var(--font-ui);
-  font-size: 13.5px;
+  font-size: var(--font-size-base, 16px);
   background: linear-gradient(rgb(23 13 29 / var(--scrim-opacity, .46)), rgb(23 13 29 / var(--scrim-opacity, .46))),
               #1c1520 url("/static/assets/sekai/wallpaper.jpg") center / cover fixed;
 }
@@ -515,7 +515,7 @@
 /* Atmospheric daylight optical backdrop for liquid glass refraction */
 [data-theme="ios-liquid-glass"] body {
   font-family: var(--font-ui);
-  font-size: 13.5px;
+  font-size: var(--font-size-base, 16px);
   color: var(--text-primary);
   background-color: #ebf1fa;
   background-image:

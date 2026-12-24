@@ -27,6 +27,8 @@
   <link rel="stylesheet" href="/static/settings-forms.css?v=2">
   <link rel="stylesheet" href="/static/form-controls.css?v=1">
   <link rel="stylesheet" href="/static/action-controls.css?v=2">
+  <link rel="stylesheet" href="/static/design-tokens.css?v=1">
+  <link rel="stylesheet" href="/static/notebook.css?v=1">
 </head>
 <body data-view="chat">
   <svg width="0" height="0" aria-hidden="true" style="position:absolute"><defs>
@@ -150,7 +152,6 @@
           Chat
         </button>
       </header>
-
       <main class="content" id="mainContent" tabindex="-1">
         <!-- View 1: Squad (7 Units + Quotas & OpenCode Go Models) -->
         <section id="view-squad" class="view-panel" aria-label="Escuadrón y cuotas">
@@ -195,7 +196,6 @@
                   <input id="ocModelSearchInput" class="field-input oc-search-input" type="search" placeholder="Filtrar modelo (deepseek, kimi, qwen...)" aria-label="Filtrar modelos de OpenCode Go">
                 </div>
               </div>
-
               <div class="oc-table-wrap" tabindex="0" role="region" aria-label="Tabla de modelos de OpenCode Go">
                 <table class="oc-table">
                   <thead>
@@ -214,7 +214,6 @@
             </div>
           </div>
         </section>
-
         <!-- View 1.5: Focus Split (opened by clicking any unit in Squad or sidebar roster) -->
         <section id="view-focus" class="view-panel" aria-label="Workspace dividido de agente y diffs">
           <div class="focus-topbar">
@@ -226,14 +225,12 @@
           </div>
           <div id="focusSplitContainer" class="focus-split"></div>
         </section>
-
         <!-- View 2: Missions (Unified Kanban & Pipeline + Broadcast/Equipo + Comparador) -->
         <section id="view-missions" class="view-panel" aria-label="Misiones, progreso y diffs">
           <div class="subtab-bar" role="group" aria-label="Secciones de Misiones">
             <button class="subtab-btn is-active" data-mission-subtab="kanban" type="button">Plan y progreso</button>
             <button class="subtab-btn" data-mission-subtab="compare" type="button">Comparador y Diffs</button>
           </div>
-
           <!-- Subtab 2A: Kanban & Pipeline -->
           <div id="subtab-mission-kanban" class="subtab-panel is-visible">
             <div id="missionPriority" class="priority-strip" hidden></div>
@@ -253,7 +250,6 @@
               <aside id="taskPeek" aria-label="Detalle de tarea" hidden></aside>
             </div>
           </div>
-
           <!-- Subtab 2C: Compare Outputs & Live Git Diffs -->
           <div id="subtab-mission-compare" class="subtab-panel">
             <div class="panel-head-row">
@@ -263,7 +259,6 @@
             <div id="compareGrid" class="compare-grid"></div>
           </div>
         </section>
-
         <!-- View 3: Shared Memory Docs -->
         <section id="view-docs" class="view-panel" aria-label="Documentos y memoria compartida">
           <div class="subtab-bar" role="group" aria-label="Secciones de memoria">
@@ -308,7 +303,6 @@
               </div>
               <span id="knowledgeCountBadge" class="quiet-count mono-num">0 temas</span>
             </div>
-
             <div class="fairy-learn-box">
               <label class="field-label" for="learnTopicInput">Investigar tema</label>
               <div class="fairy-learn-row">
@@ -316,7 +310,6 @@
                 <button id="learnTopicBtn" class="btn btn-sm btn-primary" type="button">Proponer</button>
               </div>
             </div>
-
             <div class="library-box" id="fairyLibraryBox">
               <div class="panel-head-row">
                 <span class="field-label">Biblioteca local</span>
@@ -325,16 +318,14 @@
               </div>
               <div id="libraryDocList" class="library-doc-list"></div>
             </div>
-
             <div id="knowledgeList" class="knowledge-list"></div>
-
             <div class="fairy-brain-foot">
               <button id="openKnowledgeDocBtn" class="btn btn-sm btn-ghost full-width" type="button">Editar KNOWLEDGE.md</button>
             </div>
           </aside>
         </section>
-
         <section id="view-chat" class="view-panel is-visible" aria-label="Chat con el líder">
+          <div class="chat-stage">
           <div class="chat-shell">
             <header class="chat-toolbar">
               <button id="studioDrawerOpen" data-studio-drawer-open class="btn studio-icon-btn" type="button" aria-label="Abrir menú" aria-controls="mainRail" aria-expanded="false" aria-haspopup="dialog">
@@ -346,13 +337,13 @@
               </button>
               <span id="chatStage" role="status"></span>
               <div class="studio-chat-actions">
+                <button id="notebookToggle" class="btn" type="button" aria-expanded="false" aria-controls="notebookPanel" aria-label="Cuaderno" title="Cuaderno del proyecto"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-memory"/></svg><span>Cuaderno</span></button>
                 <button id="historyPanelToggle" class="btn" type="button" aria-expanded="false" aria-controls="conversationHistory" aria-label="Historial" title="Historial"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-clock"/></svg><span>Historial</span></button>
                 <button id="inlineChanges" class="btn" type="button" aria-expanded="false" aria-controls="chatChanges" title="Cambios de Git"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-changes"/></svg>Cambios</button>
                 <button class="btn" type="button" data-panel="quotaSheet" title="Cuotas disponibles" aria-label="Cuotas disponibles"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-gauge"/></svg><span>Cuotas</span></button>
                 <button class="btn" type="button" data-panel="chatOptions" title="Opciones del chat" aria-label="Opciones del chat"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-more"/></svg></button>
               </div>
             </header>
-
             <aside id="conversationHistory" class="conversation-history" aria-label="Conversaciones" hidden>
               <div class="conversation-history-header"><strong>Conversaciones</strong><button id="historyClose" class="btn btn-sm" type="button" aria-label="Cerrar historial">✕</button></div>
               <button id="historyNew" class="btn btn-primary" type="button">Nuevo chat</button>
@@ -369,7 +360,6 @@
                 ↓ Últimos mensajes
               </button>
             </div>
-
             <div id="roundBar" aria-label="Control del plan" role="group" hidden>
               <div><strong id="roundStatus" role="status"></strong></div>
               <span id="mobileAuthorization" hidden>
@@ -400,8 +390,10 @@
             </div>
             </div>
           </div>
+          <aside id="notebookPanel" class="notebook-panel" aria-label="Cuaderno del proyecto" hidden></aside>
+          </div>
         </section>
-
+        <div id="notebookBackdrop" class="notebook-backdrop" hidden></div>
         <!-- View 5: Settings (Segmented: Identity | Themes | Supervisor & MCP | History) -->
         <section id="view-supervisor" class="view-panel" aria-label="Ajustes, identidad, temas e historial">
           <div id="settingsMenu" role="group" aria-label="Secciones de Ajustes">
@@ -852,6 +844,9 @@ eter-swarm stop --all                                # Detener todas las unidade
   <script src="/static/remote.js?v=3"></script>
   <script src="/static/readable-colors.js?v=1"></script>
   <script src="/static/theme-apply.js?v=1"></script>
+  <script src="/static/markdown.js?v=1"></script>
+  <script src="/static/app-memory.js?v=1"></script>
+  <script src="/static/notebook.js?v=1"></script>
   <script src="/static/app.js?v=39"></script>
 </body>
 </html>

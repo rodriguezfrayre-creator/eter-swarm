@@ -1,0 +1,95 @@
+/* ==========================================================================
+   .eter Swarm — Design Tokens (Fase 3 · Propuesta A)
+   Única fuente de verdad para tipografía, espaciado, movimiento y color.
+   - Los colores se resuelven a través del mecanismo de tema existente
+     (readable-colors.js + theme-apply.js + --eter-c1/c2/c3 + overrides),
+     por lo que aquí solo se definen alias semánticos y el respaldo Sekai.
+   - Respaldo Sekai: crema #fff7f2 y tinta ciruela #54244f.
+   ========================================================================== */
+
+:root {
+  /* --- Tipografía (base 16px, interlineado cómodo, fuentes locales) --- */
+  --font-size-base: 16px;
+  --font-size-sm: 0.8125rem;   /* 13px */
+  --font-size-md: 0.9375rem;   /* 15px */
+  --font-size-lg: 1.0625rem;   /* 17px */
+  --font-size-xl: 1.25rem;     /* 20px */
+  --line-height-tight: 1.25;
+  --line-height-body: 1.55;
+  --line-height-loose: 1.75;
+  /* Alternativas locales; "Sekai Sans" se registra vía @font-face en themes.css. */
+  --font-ui: "Sekai Sans", "Google Sans Flex", -apple-system, BlinkMacSystemFont,
+             "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-display: "Sekai Sans", "Chakra Petch", "JetBrainsMono Nerd Font",
+                  "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrainsMono Nerd Font", "JetBrains Mono", ui-monospace,
+               SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* --- Escala de espaciado --- */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 32px;
+  --space-8: 44px;
+
+  /* --- Movimiento --- */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.45, 0, 0.55, 1);
+  --dur-fast: 120ms;
+  --dur-base: 200ms;
+  --dur-slow: 320ms;
+  --motion-reduce: reduce;
+
+  /* --- Color: respaldo Sekai (crema + ciruela). Se usa cuando el tema
+         elegido o los overrides no fijan un valor. --- */
+  --sekai-cream: #fff7f2;
+  --sekai-cream-panel: #fffaf6;
+  --sekai-cream-soft: #f3e6ef;
+  --sekai-ink: #54244f;
+  --sekai-ink-soft: #705069;
+  --sekai-border: rgba(112, 68, 102, 0.28);
+  --sekai-accent: #63315b;
+  --sekai-accent-ink: #fff6fc;
+  --sekai-status: #3a2140;
+  --sekai-status-ink: #ffeaf7;
+  --sekai-status-border: #f3a5e4;
+
+  /* --- Alias semánticos de color (se rellenan con el tema activo). --- */
+  --surface-canvas: var(--bg-canvas, #1c1520);
+  --surface-ink: var(--text-primary, var(--sekai-ink));
+  --surface-muted: var(--text-secondary, var(--sekai-ink-soft));
+  --surface-line: var(--border-hairline, var(--sekai-border));
+}
+
+/* Base de 16 px para todo el documento. */
+html {
+  font-size: var(--font-size-base);
+}
+
+body {
+  font-size: 1rem;
+  line-height: var(--line-height-body);
+  font-family: var(--font-ui);
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* --- Foco visible (4.5:1 frente al fondo) --- */
+:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent, var(--sekai-accent));
+  outline-offset: 2px;
+  box-shadow: 0 0 0 1px var(--accent-ink, var(--sekai-accent-ink));
+}
+
+/* --- prefers-reduced-motion: apaga transiciones y animaciones --- */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
