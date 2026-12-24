@@ -39,7 +39,7 @@ import cognitive_ops
 import db
 import docs_ops
 import fairy_control
-import fairy_expression as fairy_expression
+import fairy_expression  # noqa: F401
 import fairy_rounds
 import git_ops
 import hierarchy
@@ -50,7 +50,7 @@ import odyssey_api
 import odyssey_store
 import ollama_ops
 import opencode_ops
-import pdf_ops as pdf_ops
+import pdf_ops  # noqa: F401
 import preview_ops
 import remote_service
 import slot_runners
