@@ -640,6 +640,13 @@ class Coordinator:
                 return await self.present(pid,flow,simple,req.allow_write)
         if mode=="Flash":
             mode=flow["strategy"]="Normal"
+        busy_elsewhere = {
+            other["roles"].get(t.get("role"))
+            for opid, other in self.flows.items()
+            if opid != pid and other.get("state") == "EXECUTING"
+            for t in (other.get("plan") or {}).get("tasks") or []
+            if t.get("status") == "working" and other.get("roles", {}).get(t.get("role")) is not None
+        }
         planners = [i for i in available if i != 7]
         # Claude is already an authenticated planner selected in submit(), but
         # is intentionally absent from the worker roster. Count it as leader;
@@ -651,11 +658,15 @@ class Coordinator:
                 if needed == 1 else
                 "Se necesitan dos unidades de planificación con sesión y cuota disponibles."
             )
-        leader = req.agent_id or next((sid for sid in (LEADER_SLOT_ID, 5) if sid in planners), planners[0])
+        free_planners = [i for i in planners if i not in busy_elsewhere] or planners
+        leader = req.agent_id or next((sid for sid in (LEADER_SLOT_ID, 5) if sid in free_planners), free_planners[0])
         if leader!=chat_access.CLAUDE and leader not in planners:
             raise RuntimeError("El agente elegido ya no está disponible.")
         leader_role=available.pop(leader,None)
-        critic = 4 if 4 in available else next(i for i in planners if i != leader)
+        if 4 in available and 4 not in busy_elsewhere:
+            critic = 4
+        else:
+            critic = next((i for i in free_planners if i != leader), next(i for i in planners if i != leader))
         if leader >= 9:
             # Like Claude, an explicitly chosen agent can also do approved work.
             available[leader]=leader_role
@@ -663,6 +674,11 @@ class Coordinator:
             # Explicit Claude missions can execute using Claude's isolated MCP
             # terminal. Keep a separate account for independent plan review.
             available[chat_access.CLAUDE] = " · ".join(chat_access.claude_identity(self.hub)[k] for k in ("code", "name", "role"))
+        # Prefer idle units when other projects are actively executing tasks.
+        if busy_elsewhere:
+            idle_workers = {sid: role for sid, role in available.items() if sid not in busy_elsewhere}
+            if idle_workers and (not req.allow_write or any(" · solo lectura" not in r for r in idle_workers.values())):
+                available = idle_workers
         # With only two accounts, the reviewer can later run an isolated worker
         # turn after approval. No review session, chat or credentials cross turns.
         # Keep the existing reviewer/Worker fallback when removing the reviewer
