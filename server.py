@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import fcntl
 import hashlib
 import json
@@ -31,6 +30,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+import agent_registry
 import attachments
 import chat_access
 import chat_media
@@ -45,8 +45,6 @@ import git_ops
 import hierarchy
 import hierarchy_provider
 import minion_routines
-import agent_registry
-import remote_service
 import mobile_approval
 import odyssey_api
 import odyssey_store
@@ -54,6 +52,7 @@ import ollama_ops
 import opencode_ops
 import pdf_ops
 import preview_ops
+import remote_service
 import studio_references
 import studio_skills
 import swarm_browser
