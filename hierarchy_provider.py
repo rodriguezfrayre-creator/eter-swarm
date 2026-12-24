@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import signal
 import sys
 from contextlib import nullcontext
@@ -132,6 +133,45 @@ def failure(label, diagnostic):
     return RuntimeError(f"{label} no pudo completar el turno. Revisa el modelo y la sesión.")
 
 
+def _extract_oc_json(text: str) -> str | None:
+    """Extract the final JSON object from an OpenCode stream when narration or fences wrap it."""
+    stripped = text.strip()
+    if stripped.startswith("{") and stripped.endswith("}"):
+        try:
+            if isinstance(json.loads(stripped), dict):
+                return stripped
+        except ValueError:
+            pass
+    # 1. Try the last fenced ```json / ``` block
+    fenced = re.findall(r"```(?:json)?\s*\r?\n(.*?)\r?\n?```", text, flags=re.DOTALL | re.IGNORECASE)
+    for block in reversed(fenced):
+        cand = block.strip()
+        if cand.startswith("{"):
+            try:
+                if isinstance(json.loads(cand), dict):
+                    return cand
+            except ValueError:
+                pass
+    # 2. Scan backwards for the last balanced JSON object containing a contract key
+    decoder = json.JSONDecoder()
+    pos = len(text)
+    while True:
+        idx = text.rfind("{", 0, pos)
+        if idx < 0:
+            return None
+        try:
+            obj, end = decoder.raw_decode(text, idx)
+            if (
+                isinstance(obj, dict)
+                and ({"status", "summary"} <= obj.keys() or {"plan_id", "tasks"} <= obj.keys())
+                and not text[end:].strip().strip("`")
+            ):
+                return text[idx:end].strip()
+        except ValueError:
+            pass
+        pos = idx
+
+
 def oc_response(lines, label, *, recover_web=False):
     web_failed = False
     unsafe = False
@@ -168,10 +208,14 @@ def oc_response(lines, label, *, recover_web=False):
     if recover_web and (unsafe or not web_failed):
         return ""
     answer = "".join(answers).strip()
-    if answers and answers[-1].strip().startswith(("{","```")):
+    if answers and answers[-1].strip().startswith(("{", "```")):
         answer = answers[-1].strip()
     if answer.startswith(("```json\n", "```\n")) and answer.endswith("```"):
         answer = answer.split("\n", 1)[1][:-3].strip()
+    if not recover_web:
+        extracted = _extract_oc_json("".join(answers))
+        if extracted:
+            answer = extracted
     if recover_web and answer:
         return answer + "\n\n*Aviso de .eter Swarm · Falló una consulta web. La respuesta puede estar incompleta.*"
     return answer
