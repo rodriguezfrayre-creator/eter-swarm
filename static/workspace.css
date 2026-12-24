@@ -1,0 +1,224 @@
+/* Shared navigation and workspace */
+body .rail .brand-copy { min-width: 0; overflow-wrap: anywhere; }
+body .rail .roster-toggle { display: flex; }
+body .rail .mini-roster { display: flex; flex-direction: column; }
+body .rail .roster-item { min-height: 44px; }
+body .rail .nav-btn.is-active { box-shadow: none; }
+body .rail .rail-footer {
+  display: grid;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--studio-line);
+}
+body .rail .rail-footer .field-label { display: block; }
+body .rail .telemetry-strip { flex-wrap: wrap; color: var(--studio-muted); }
+body .rail .theme-select { width: 100%; max-width: none; }
+
+.studio-workspace-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: max(8px, env(safe-area-inset-top))
+    max(var(--studio-gutter), env(safe-area-inset-right)) 8px
+    max(var(--studio-gutter), env(safe-area-inset-left));
+  border-bottom: 1px solid var(--studio-line);
+  background: var(--studio-canvas);
+}
+
+body[data-view="chat"] .studio-workspace-header { display: none; }
+.studio-workspace-header .page-heading {
+  margin: 0;
+  color: var(--studio-text);
+  font: 680 clamp(17px, 2vw, 22px)/1.25 var(--font-ui);
+}
+.studio-workspace-header .page-heading:focus { outline: none; }
+#workspaceProject { color: var(--studio-muted); font-size: 13px; }
+.studio-workspace-header .btn { flex-shrink: 0; }
+
+.workspace { min-height: 0; }
+body:not([data-view="chat"]) .content {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  padding: 16px max(var(--studio-gutter), env(safe-area-inset-right))
+    max(20px, env(safe-area-inset-bottom))
+    max(var(--studio-gutter), env(safe-area-inset-left));
+  overflow-wrap: anywhere;
+}
+body:not([data-view="chat"]) .content > .view-panel {
+  width: 100%;
+  max-width: 1440px;
+  margin-inline: auto;
+}
+.content:focus-visible { outline-offset: -3px; }
+
+:is(.rail, .studio-workspace-header, .content, #newProjectDialog)
+  :is(button, select, summary, .btn, .toggle-row, .fairy-toggle, .chat-opt-check) {
+  min-height: 44px;
+}
+:is(.rail, .studio-workspace-header, .content, #newProjectDialog) :is(button, .btn) {
+  min-width: 44px;
+  max-width: 100%;
+  white-space: normal;
+}
+:is(.content, #newProjectDialog, .rail)
+  :is(input:not([type="checkbox"]):not([type="file"]), select, textarea) {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  font-size: 16px;
+}
+:is(.content, #newProjectDialog) :is(.field, .inline-actions, .panel-head-row > *, .slot-id-group) {
+  min-width: 0;
+  max-width: 100%;
+}
+:is(.content, #newProjectDialog) :is(.panel-head-row, .inline-actions, .project-bar-summary,
+    .project-bar-meta, .project-bar-foot, .project-bar-foot-left, .slot-config-actions,
+    .slot-head, .dir-browser-head, .chat-ctrl-inline, .mode-switch) {
+  flex-wrap: wrap;
+}
+:is(.content, #newProjectDialog) :is(.panel-title, .slot-name) {
+  font-family: var(--font-ui);
+  letter-spacing: normal;
+}
+:is(#view-squad, #view-focus, #view-missions, #newProjectDialog)
+  :is(.panel-box, .slot-card, .focus-pane, .kanban-col, .compare-card, .project-bar, .quota-summary-card) {
+  border: 1px solid var(--studio-line);
+  border-radius: var(--radius-panel);
+  background: var(--bg-surface);
+  color: var(--studio-text);
+  box-shadow: none;
+  min-width: 0;
+}
+.content :is(.subtab-bar, .focus-topbar) {
+  padding: 0 0 8px;
+  border: 0;
+  border-bottom: 1px solid var(--studio-line);
+  border-radius: 0;
+  background: transparent;
+}
+.content .subtab-btn {
+  flex: 0 1 auto;
+  padding-inline: 12px;
+  font: 600 14px var(--font-ui);
+  color: var(--studio-muted);
+}
+.content .subtab-btn.is-active {
+  color: var(--studio-text);
+  background: var(--accent-soft);
+  border-color: var(--studio-line);
+}
+#planObjectiveToggle[hidden] { display: none; }
+.content :is(.slot-card, .focus-pane, .compare-card, .kanban-col, .quota-summary-card) {
+  padding: clamp(10px, 2vw, 18px);
+}
+.content :is(.slot-more-summary, .project-bar-summary) { align-content: center; }
+.content .slot-more-summary { white-space: normal; }
+.content .slot-more-summary > span:first-child { min-width: 0; }
+.content .slot-config-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 144px), 1fr));
+  align-items: end;
+}
+.content .focus-slot-tabs { min-width: 0; }
+.content .focus-slot-tabs .slot-chip { max-width: min(100%, 220px); }
+.content .focus-slot-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.content .quotas-summary-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); }
+.content .oc-table-wrap { overscroll-behavior-inline: contain; }
+.content .oc-table { min-width: 680px; }
+.content .oc-table [data-pick-oc-model] { white-space: nowrap; }
+.content :is(pre, .focus-diff, .compare-output, .diff-viewer, .code-block) {
+  max-width: 100%;
+  overflow: auto;
+}
+.content .focus-diff { white-space: pre; overflow-wrap: normal; }
+
+#newProjectDialog {
+  box-sizing: border-box;
+  width: min(560px, calc(100% - max(12px, env(safe-area-inset-left)) - max(12px, env(safe-area-inset-right))));
+  max-height: calc(100dvh - max(12px, env(safe-area-inset-top)) - max(12px, env(safe-area-inset-bottom)));
+  margin: auto;
+  padding: clamp(12px, 4vw, 22px);
+  background: var(--bg-surface);
+  border-color: var(--studio-line);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+#newProjectDialog .dialog-stack > .panel-head-row { flex-wrap: nowrap; }
+#newProjectDialog #closeProjectDialogBtn { min-width: 44px; min-height: 44px; flex-shrink: 0; }
+#newProjectDialog .dir-row { flex-shrink: 0; }
+#newProjectDialog :is(.dir-browser-head, .panel-actions-end) { flex-wrap: wrap; }
+#newProjectDialog .dir-row-hint { flex-shrink: 0; }
+#newProjectDialog #npBrowserPath { min-width: 0; }
+
+@media (max-width: 1100px) {
+  .content :is(.kanban-board, .compare-grid) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .content .focus-split { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 620px) {
+  .content :is(.kanban-board, .compare-grid, .project-bar-grid) { grid-template-columns: minmax(0, 1fr); }
+  .content .kanban-col { min-height: 0; }
+  .content .oc-search-input { width: 100%; }
+  .content .slot-head-actions { flex-wrap: wrap; }
+  .content .slot-quick-model-row .slot-quick-model-select { min-width: 0; }
+}
+
+/* The default preset also applies to legacy surface and form variants. */
+[data-theme="sekai-eter"] body { background: var(--studio-canvas); }
+[data-theme="sekai-eter"] .rail .nav-btn[aria-current="page"] {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: var(--accent);
+}
+[data-theme="sekai-eter"] .rail .nav-btn[aria-current="page"] .icon { color: inherit; }
+[data-theme="sekai-eter"] .content .cream-panel {
+  background: var(--bg-surface);
+  box-shadow: none;
+}
+[data-theme="sekai-eter"] .cream-panel :is(.panel-title, strong) { color: var(--studio-text); }
+[data-theme="sekai-eter"] .content :is(.field-input, .field-select, .field-textarea, .fairy-reply input),
+[data-theme="sekai-eter"] #newProjectDialog .field-input {
+  background: var(--bg-inset);
+  color: var(--studio-text);
+  border-color: var(--studio-line);
+}
+[data-theme="sekai-eter"] .content :is(input, textarea)::placeholder,
+[data-theme="sekai-eter"] #newProjectDialog input::placeholder { color: var(--studio-muted); }
+[data-theme="sekai-eter"] .content .cream-panel :is(.btn:not(.btn-primary), .slot-chip, .mode-btn),
+[data-theme="sekai-eter"] .content .fairy-chip {
+  background: var(--bg-elevated);
+  color: var(--studio-text);
+  border-color: var(--studio-line);
+}
+[data-theme="sekai-eter"] body :is(.content, #newProjectDialog) .btn-primary:not(:where(#view-docs *, #view-supervisor *, #view-fairy *)),
+[data-theme="sekai-eter"] .content :is(.cream-panel .is-selected, .cream-panel .mode-btn.is-active,
+    .fairy-chip.is-active, .fairy-reply button) {
+  background: var(--studio-accent);
+  color: var(--accent-ink);
+  border-color: transparent;
+}
+[data-theme="sekai-eter"] body :is(.content, #newProjectDialog) .btn-primary:not(:where(#view-docs *, #view-supervisor *, #view-fairy *)):hover {
+  background: var(--accent-2);
+}
+[data-theme="sekai-eter"] .content :is(.slot-console, .diff-viewer, .code-block) { background: var(--bg-inset); }
+[data-theme="sekai-eter"] .content :is(.fairy-eyebrow, .fairy-card h4) { color: var(--studio-accent); }
+[data-theme="sekai-eter"] .content .fairy-comments { border-color: var(--studio-line); }
+
+#fairyOps button { min-height: 44px; }
+.content .fairy-studio-grid > * { min-width: 0; }
+.content .fairy-reply { flex-wrap: wrap; }
+.content .fairy-reply input { flex: 1 1 132px; }
+.content .compare-diff-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--studio-muted);
+}
+@media (max-width: 760px) {
+  .content .fairy-studio-grid { grid-template-columns: minmax(0, 1fr); }
+}

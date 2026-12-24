@@ -18,7 +18,7 @@ def extract_pages(file_path: Path) -> list[tuple[int, str]]:
         if not PDFTOTEXT_BIN:
             raise RuntimeError("pdftotext (poppler) no está instalado en el sistema")
         proc = subprocess.run(
-            [PDFTOTEXT_BIN, "-enc", "UTF-8", str(file_path), "-"],
+            [PDFTOTEXT_BIN, "-enc", "UTF-8", str(file_path), "-"], check=False,
             capture_output=True,
             text=True,
             timeout=45,
@@ -111,3 +111,12 @@ def format_library_context(hits: list[dict[str, Any]], max_chars: int = 4200) ->
         lines.append(block)
         used += len(block)
     return "\n".join(lines)
+
+
+def search_library_chunks(query: str, limit: int = 4) -> list[dict[str, Any]]:
+    """Search the existing library index without creating an empty database."""
+    import db
+
+    if not db.DB_PATH.is_file():
+        return []
+    return db.search_library_chunks(query, limit=limit)

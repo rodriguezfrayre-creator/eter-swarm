@@ -4,6 +4,9 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
+import uuid
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -11,18 +14,64 @@ DB_PATH = Path.home() / ".config" / "eter-swarm" / "swarm.db"
 DEFAULT_PROJECT_ID = "eter-swarm"
 
 
-def _conn(db_path: Path | None = None) -> sqlite3.Connection:
+_scoped_connection: ContextVar[sqlite3.Connection | None] = ContextVar("swarm_db", default=None)
+
+
+@contextmanager
+def connection_scope():
+    """Reuse the default connection for one synchronous snapshot, never across awaits."""
+    if _scoped_connection.get() is not None:
+        yield
+        return
+    with _conn() as con:
+        # sqlite3 does not begin a transaction for SELECT. Pin all reads in a
+        # snapshot to one committed version, including with concurrent writers.
+        con.execute("BEGIN")
+        token = _scoped_connection.set(con)
+        try:
+            yield
+        finally:
+            _scoped_connection.reset(token)
+
+
+@contextmanager
+def _conn(db_path: Path | None = None, *, timeout=30):
+    if db_path is None and (con := _scoped_connection.get()) is not None:
+        yield con
+        return
     target = db_path or DB_PATH
     target.parent.mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(str(target))
+    con = sqlite3.connect(str(target), timeout=timeout)
     con.row_factory = sqlite3.Row
-    return con
+    try:
+        with con:
+            yield con
+    finally:
+        con.close()
 
 
 def init_db(db_path: Path | None = None, default_cwd: str | None = None) -> None:
     with _conn(db_path) as con:
         con.executescript(
             """
+            CREATE TABLE IF NOT EXISTS studio_guides (
+                pid TEXT NOT NULL, source TEXT NOT NULL, name TEXT NOT NULL, digest TEXT NOT NULL,
+                body TEXT NOT NULL, active INTEGER NOT NULL, installed REAL NOT NULL,
+                PRIMARY KEY(pid,source)
+            );
+            CREATE TABLE IF NOT EXISTS studio_packages (
+                pid TEXT NOT NULL, source TEXT NOT NULL, digest TEXT NOT NULL,
+                blob BLOB NOT NULL, stamp REAL NOT NULL, PRIMARY KEY(pid,source,digest)
+            );
+            CREATE TABLE IF NOT EXISTS studio_runtime (
+                pid TEXT NOT NULL, source TEXT NOT NULL, digest TEXT NOT NULL,
+                folder TEXT NOT NULL, body_hash TEXT NOT NULL, scripts TEXT NOT NULL,
+                PRIMARY KEY(pid,source)
+            );
+            CREATE TABLE IF NOT EXISTS studio_review (
+                pid TEXT NOT NULL, digest TEXT NOT NULL, source TEXT NOT NULL,
+                body TEXT NOT NULL, stamp REAL NOT NULL, PRIMARY KEY(pid,source,digest)
+            );
             CREATE TABLE IF NOT EXISTS projects (
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL,
@@ -86,6 +135,27 @@ def init_db(db_path: Path | None = None, default_cwd: str | None = None) -> None
                 started_at REAL NOT NULL,
                 finished_at REAL
             );
+            CREATE TABLE IF NOT EXISTS orchestration (
+                project_id TEXT PRIMARY KEY,
+                data TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS mission_performance (
+                project TEXT, mission TEXT, revision INTEGER, task TEXT, agent INTEGER,
+                model TEXT, kind TEXT, outcome TEXT, ms INTEGER, tokens INTEGER, budget INTEGER,
+                causes TEXT, prefs TEXT, stamp REAL, level TEXT,
+                PRIMARY KEY(project,mission,revision,task)
+            );
+            CREATE INDEX IF NOT EXISTS mission_score ON mission_performance(project,stamp DESC);
+            CREATE TABLE IF NOT EXISTS mission_events (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                mission_id TEXT NOT NULL,
+                revision INTEGER NOT NULL,
+                created_at REAL NOT NULL,
+                event TEXT NOT NULL,
+                task_id TEXT,
+                details_json TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS mission_events_order ON mission_events(mission_id, seq);
             CREATE TABLE IF NOT EXISTS chat_messages (
                 id TEXT PRIMARY KEY,
                 project_id TEXT DEFAULT 'eter-swarm',
@@ -99,6 +169,45 @@ def init_db(db_path: Path | None = None, default_cwd: str | None = None) -> None
                 learned_id TEXT DEFAULT '',
                 cognitive_mode TEXT DEFAULT '',
                 created_at REAL NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS chat_deliveries (
+                id TEXT PRIMARY KEY,
+                message_id TEXT NOT NULL,
+                name TEXT NOT NULL,
+                content BLOB NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS delivery_message ON chat_deliveries(message_id);
+            CREATE TRIGGER IF NOT EXISTS remove_chat_deliveries AFTER DELETE ON chat_messages
+            BEGIN
+                DELETE FROM chat_deliveries WHERE message_id=OLD.id;
+            END;
+            CREATE TABLE IF NOT EXISTS attachment_sessions (
+                owner TEXT PRIMARY KEY
+            );
+            CREATE TABLE IF NOT EXISTS attachments (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL,
+                owner TEXT NOT NULL,
+                upload_key TEXT NOT NULL,
+                name TEXT NOT NULL,
+                media_type TEXT NOT NULL,
+                content BLOB NOT NULL,
+                expires_at REAL NOT NULL,
+                message_id TEXT,
+                mission_id TEXT,
+                UNIQUE(owner, project_id, upload_key),
+                CHECK ((message_id IS NULL) = (mission_id IS NULL))
+            );
+            CREATE INDEX IF NOT EXISTS attachments_mission ON attachments(project_id, mission_id);
+            CREATE INDEX IF NOT EXISTS attachments_message ON attachments(project_id, message_id);
+            CREATE INDEX IF NOT EXISTS attachments_expiry ON attachments(expires_at) WHERE message_id IS NULL;
+            CREATE TABLE IF NOT EXISTS chat_send_receipts (
+                owner TEXT NOT NULL,
+                project_id TEXT NOT NULL,
+                send_key TEXT NOT NULL,
+                fingerprint TEXT NOT NULL,
+                message TEXT NOT NULL,
+                PRIMARY KEY(owner, project_id, send_key)
             );
             CREATE TABLE IF NOT EXISTS knowledge_entries (
                 id TEXT PRIMARY KEY,
@@ -186,6 +295,11 @@ def init_db(db_path: Path | None = None, default_cwd: str | None = None) -> None
             )
 
 
+    # Upgrade the same database used by this caller, including restored snapshots.
+    import odyssey_store
+    odyssey_store.init(db_path)
+
+
 def _decode_project(row: sqlite3.Row) -> dict[str, Any]:
     d = dict(row)
     try:
@@ -232,7 +346,17 @@ def delete_project(project_id: str, db_path: Path | None = None) -> None:
     if project_id == DEFAULT_PROJECT_ID:
         return
     with _conn(db_path) as con:
+        con.execute("DELETE FROM orchestration WHERE project_id = ?", (project_id,))
+        con.execute("DELETE FROM odyssey_schedules WHERE project_id = ?", (project_id,))
+        con.execute("DELETE FROM studio_guides WHERE pid=?", (project_id,))
+        con.execute("DELETE FROM studio_review WHERE pid=?", (project_id,))
+        con.execute("DELETE FROM studio_packages WHERE pid=?", (project_id,))
+        con.execute("DELETE FROM studio_runtime WHERE pid=?", (project_id,))
         con.execute("DELETE FROM projects WHERE id = ?", (project_id,))
+    import shutil
+
+    import studio_packages
+    shutil.rmtree(studio_packages.base(project_id, db_path), ignore_errors=True)
 
 
 def save_run(rec: dict[str, Any], db_path: Path | None = None) -> None:
@@ -259,15 +383,31 @@ def save_run(rec: dict[str, Any], db_path: Path | None = None) -> None:
 
 
 def get_slot_totals(db_path: Path | None = None) -> dict[int, dict[str, int]]:
+    """Count Codex conversation counters once, including resumed runs.
+
+    Codex turn.completed reports cumulative conversation usage. Stored run
+    rows preserve those raw counters; summing them charges the same history
+    repeatedly. Other providers store per-run usage and remain additive.
+    """
     out: dict[int, dict[str, int]] = {}
     with _conn(db_path) as con:
         rows = con.execute(
             """
-            SELECT slot_id,
-                   COUNT(*) AS runs,
-                   COALESCE(SUM(input_tokens), 0) AS in_tok,
-                   COALESCE(SUM(output_tokens), 0) AS out_tok
-            FROM runs
+            WITH counters AS (
+                SELECT slot_id,
+                       CASE WHEN model LIKE 'gpt-%' AND COALESCE(thread_id, '') != ''
+                            THEN 'codex_thread' ELSE 'run' END AS counter_kind,
+                       CASE WHEN model LIKE 'gpt-%' AND COALESCE(thread_id, '') != ''
+                            THEN thread_id ELSE run_id END AS counter_id,
+                       COUNT(*) AS run_count,
+                       MAX(COALESCE(input_tokens, 0)) AS in_tok,
+                       MAX(COALESCE(output_tokens, 0)) AS out_tok
+                FROM runs
+                GROUP BY slot_id, counter_kind, counter_id
+            )
+            SELECT slot_id, SUM(run_count) AS runs,
+                   SUM(in_tok) AS in_tok, SUM(out_tok) AS out_tok
+            FROM counters
             GROUP BY slot_id
             """
         ).fetchall()
@@ -296,14 +436,34 @@ def get_latest_runs_by_slot(db_path: Path | None = None) -> dict[int, dict[str, 
     return out
 
 
-def get_recent_runs(limit: int = 30, project_id: str | None = None, db_path: Path | None = None) -> list[dict[str, Any]]:
+def get_project_threads(db_path: Path | None = None) -> dict[tuple[str, int], str]:
+    """Restore the latest session for each project/unit, including fresh-session resets."""
+    with _conn(db_path) as con:
+        rows = con.execute(
+            """SELECT project_id, slot_id, thread_id FROM (
+                SELECT project_id, slot_id, thread_id,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY project_id, slot_id ORDER BY started_at DESC, rowid DESC
+                       ) AS position
+                FROM runs
+            ) WHERE position = 1 AND thread_id IS NOT NULL"""
+        ).fetchall()
+    return {(r["project_id"], r["slot_id"]): r["thread_id"] for r in rows}
+
+
+def get_recent_runs(limit: int = 30, project_id: str | None = None, db_path: Path | None = None,
+                    *, preview: bool = False) -> list[dict[str, Any]]:
+    columns = ("run_id, project_id, mission_id, slot_id, thread_id, model, effort, routing_reason, "
+               "status, exit_code, input_tokens, output_tokens, cwd, worktree_path, worktree_branch, "
+               "base_sha, quality_gates_json, prompt, started_at, finished_at, "
+               "substr(last_message,1,12000) AS last_message" if preview else "*")
     with _conn(db_path) as con:
         if project_id:
             rows = con.execute(
-                "SELECT * FROM runs WHERE project_id = ? ORDER BY started_at DESC LIMIT ?", (project_id, limit)
+                f"SELECT {columns} FROM runs WHERE project_id = ? ORDER BY started_at DESC LIMIT ?", (project_id, limit)
             ).fetchall()
         else:
-            rows = con.execute("SELECT * FROM runs ORDER BY started_at DESC LIMIT ?", (limit,)).fetchall()
+            rows = con.execute(f"SELECT {columns} FROM runs ORDER BY started_at DESC LIMIT ?", (limit,)).fetchall()
     return [dict(r) for r in rows]
 
 
@@ -424,7 +584,13 @@ def list_pipelines(limit: int = 15, project_id: str | None = None, db_path: Path
     return out
 
 
-def add_chat_message(msg: dict[str, Any], db_path: Path | None = None) -> dict[str, Any]:
+def active_thread(con, project_id):
+    row = con.execute("SELECT thread_id FROM odyssey_active WHERE project_id=?", (project_id,)).fetchone()
+    return row[0] if row else "main"
+
+
+def add_chat_message(msg: dict[str, Any], db_path: Path | None = None, *, orchestration: dict | None = None,
+                     submission: dict | None = None, deliveries=()) -> dict[str, Any]:
     sources = msg.get("sources") or []
     images = msg.get("images") or []
     rec = {
@@ -442,31 +608,90 @@ def add_chat_message(msg: dict[str, Any], db_path: Path | None = None) -> dict[s
         "created_at": msg.get("created_at", time.time()),
     }
     with _conn(db_path) as con:
+        rec["thread_id"] = msg.get("thread_id") or active_thread(con, rec["project_id"])
+        out = dict(rec, sources=sources, images=images)
+        if orchestration is not None:
+            _write_flow(con, rec["project_id"], orchestration)
         con.execute(
             """
             INSERT OR REPLACE INTO chat_messages (
-                id, project_id, role, slot_id, model, effort, content, sources_json, images_json, learned_id, cognitive_mode, created_at
+                id, project_id, thread_id, role, slot_id, model, effort, content, sources_json, images_json, learned_id, cognitive_mode, created_at
             ) VALUES (
-                :id, :project_id, :role, :slot_id, :model, :effort, :content, :sources_json, :images_json, :learned_id, :cognitive_mode, :created_at
+                :id, :project_id, :thread_id, :role, :slot_id, :model, :effort, :content, :sources_json, :images_json, :learned_id, :cognitive_mode, :created_at
             )
             """,
             rec,
         )
-    out = dict(rec)
-    out["sources"] = sources
-    out["images"] = images
+        if deliveries:
+            out["deliveries"] = []
+            for file in deliveries:
+                key = uuid.uuid4().hex
+                con.execute("INSERT INTO chat_deliveries(id,message_id,name,content) VALUES(?,?,?,?)",
+                            (key, rec["id"], file["name"], file["content"]))
+                out["deliveries"].append({"id": key, "name": file["name"], "size": len(file["content"])})
+        if submission:
+            out["attachments"] = _bind_attachments(con, rec, **submission)
+            con.execute("INSERT INTO chat_send_receipts VALUES (?,?,?,?,?)",
+                        (submission["owner"], rec["project_id"], submission["send_key"],
+                         submission["fingerprint"], json.dumps(out, ensure_ascii=False)))
     return out
 
 
-def list_chat_messages(project_id: str, limit: int = 80, db_path: Path | None = None) -> list[dict[str, Any]]:
+def read_delivery(project_id, file_id):
+    with _conn() as con:
+        row = con.execute(
+            "SELECT d.name,d.content FROM chat_deliveries d JOIN chat_messages m ON d.message_id=m.id "
+            "WHERE d.id=? AND m.project_id=? AND m.thread_id=? AND m.role='leader'",
+            (file_id, project_id, active_thread(con, project_id)),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def list_chat_messages(project_id: str, limit: int = 80, db_path: Path | None = None, *, preview: bool = False,
+                       thread_id: str | None = None, before: str | None = None) -> list[dict[str, Any]]:
+    columns = ("id, project_id, thread_id, role, slot_id, model, effort, sources_json, images_json, learned_id, "
+               "cognitive_mode, created_at, substr(content,1,24000) AS content, "
+               "length(content)>24000 AS content_truncated" if preview else "*")
     with _conn(db_path) as con:
+        thread_id = thread_id or active_thread(con, project_id)
+        params = (project_id, thread_id)
+        cursor_filter = ""
+        if before is not None:
+            cursor = con.execute(
+                "SELECT created_at, rowid FROM chat_messages WHERE project_id=? AND thread_id=? AND id=?",
+                (*params, before),
+            ).fetchone()
+            if cursor is None:
+                raise ValueError("El mensaje de referencia no pertenece al hilo.")
+            cursor_filter = " AND (created_at, rowid) < (?, ?)"
+            params += tuple(cursor)
         rows = con.execute(
-            "SELECT * FROM chat_messages WHERE project_id = ? ORDER BY created_at ASC LIMIT ?",
-            (project_id, limit),
+            f"SELECT {columns} FROM chat_messages WHERE project_id=? AND thread_id=?"
+            f"{cursor_filter} ORDER BY created_at DESC, rowid DESC LIMIT ?",
+            (*params, limit),
         ).fetchall()
+        files = {}
+        deliveries = {}
+        if rows:
+            placeholders = ",".join("?" for _ in rows)
+            for file in con.execute(
+                f"SELECT id,name,media_type,message_id FROM attachments WHERE project_id=? "
+                f"AND message_id IN ({placeholders}) ORDER BY rowid",
+                (project_id, *(row["id"] for row in rows)),
+            ):
+                files.setdefault(file["message_id"], []).append(_attachment_metadata(file))
+            for file in con.execute(
+                f"SELECT id,name,length(content) AS size,message_id FROM chat_deliveries "
+                f"WHERE message_id IN ({placeholders}) ORDER BY rowid",
+                tuple(row["id"] for row in rows),
+            ):
+                deliveries.setdefault(file["message_id"], []).append(
+                    {"id": file["id"], "name": file["name"], "size": file["size"]})
     out = []
-    for r in rows:
+    for r in reversed(rows):
         item = dict(r)
+        if not item.get("content_truncated"):
+            item.pop("content_truncated", None)
         try:
             item["sources"] = json.loads(item.get("sources_json") or "[]")
         except ValueError:
@@ -475,13 +700,20 @@ def list_chat_messages(project_id: str, limit: int = 80, db_path: Path | None = 
             item["images"] = json.loads(item.get("images_json") or "[]")
         except ValueError:
             item["images"] = []
+        if r["id"] in files:
+            item["attachments"] = files[r["id"]]
+        if r["id"] in deliveries:
+            item["deliveries"] = deliveries[r["id"]]
         out.append(item)
     return out
 
 
 def clear_chat_messages(project_id: str, db_path: Path | None = None) -> None:
     with _conn(db_path) as con:
-        con.execute("DELETE FROM chat_messages WHERE project_id = ?", (project_id,))
+        con.execute("DELETE FROM orchestration WHERE project_id = ?", (project_id,))
+        con.execute("DELETE FROM chat_messages WHERE project_id = ? AND thread_id = ?",
+                    (project_id, active_thread(con, project_id)))
+        con.execute("UPDATE runs SET thread_id = NULL WHERE project_id = ?", (project_id,))
 
 
 def upsert_knowledge_entry(entry: dict[str, Any], db_path: Path | None = None) -> dict[str, Any]:
@@ -569,18 +801,23 @@ def add_supervisor_inbox(item: dict[str, Any], db_path: Path | None = None) -> d
     return out
 
 
-def list_supervisor_inbox(limit: int = 30, only_pending: bool = False, db_path: Path | None = None) -> list[dict[str, Any]]:
+def list_supervisor_inbox(
+    limit: int = 30, only_pending: bool = False, db_path: Path | None = None,
+    *, project_id: str | None = None,
+) -> list[dict[str, Any]]:
+    conditions = []
+    params: list[Any] = []
+    if only_pending:
+        conditions.append("status = 'pending'")
+    if project_id is not None:
+        conditions.append("project_id = ?")
+        params.append(project_id)
+    where = " WHERE " + " AND ".join(conditions) if conditions else ""
     with _conn(db_path) as con:
-        if only_pending:
-            rows = con.execute(
-                "SELECT * FROM supervisor_inbox WHERE status = 'pending' ORDER BY created_at DESC LIMIT ?",
-                (limit,),
-            ).fetchall()
-        else:
-            rows = con.execute(
-                "SELECT * FROM supervisor_inbox ORDER BY created_at DESC LIMIT ?",
-                (limit,),
-            ).fetchall()
+        rows = con.execute(
+            f"SELECT * FROM supervisor_inbox{where} ORDER BY created_at DESC LIMIT ?",
+            (*params, limit),
+        ).fetchall()
     out = []
     for r in rows:
         item = dict(r)
@@ -590,6 +827,12 @@ def list_supervisor_inbox(limit: int = 30, only_pending: bool = False, db_path: 
             item["images"] = []
         out.append(item)
     return out
+
+
+def get_supervisor_inbox_item(inbox_id: str, db_path: Path | None = None) -> dict[str, Any] | None:
+    with _conn(db_path) as con:
+        row = con.execute("SELECT * FROM supervisor_inbox WHERE id = ?", (inbox_id,)).fetchone()
+    return dict(row) if row else None
 
 
 def resolve_supervisor_inbox(inbox_id: str, reply: str, db_path: Path | None = None) -> None:
@@ -688,3 +931,185 @@ def search_library_chunks(query: str, limit: int = 5, db_path: Path | None = Non
             return [dict(r) for r in rows]
 
 
+
+
+def finish_kanban_run(task_id: str, run_id: str, status: str) -> None:
+    """A late completion must not move a card that already belongs to another run."""
+    with _conn() as con:
+        con.execute("UPDATE kanban_tasks SET column_name=?, updated_at=? "
+                    "WHERE id=? AND run_id=? AND column_name='running'",
+                    ("backlog" if status == "error" else "review", time.time(), task_id, run_id))
+
+
+def recover_interrupted(db_path: Path | None = None) -> None:
+    """Called once by the serving process. Never replay a potentially mutating job."""
+    now = time.time()
+    with _conn(db_path) as con:
+        con.execute("UPDATE pipelines SET status='stopped', finished_at=?, "
+                    "stage='Interrumpido al reiniciar · ' || stage WHERE status='running'", (now,))
+        con.execute("UPDATE runs SET status='stopped', finished_at=? WHERE status='running'", (now,))
+        con.execute("UPDATE kanban_tasks SET column_name='review', updated_at=? "
+                    "WHERE column_name='running'", (now,))
+
+def chat_content(project_id: str, message_id: str) -> str | None:
+    with _conn() as con:
+        row = con.execute("SELECT content FROM chat_messages WHERE project_id=? AND id=? AND thread_id=?",
+                          (project_id, message_id, active_thread(con, project_id))).fetchone()
+    return row["content"] if row else None
+
+
+def append_mission_event(mission_id, revision, event, task_id, details):
+    # Never join a snapshot or hold up dispatch behind a busy writer.
+    with _conn(DB_PATH, timeout=0.05) as con:
+        con.execute(
+            """INSERT INTO mission_events(mission_id, revision, created_at, event, task_id, details_json)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (mission_id, revision, time.time(), event, task_id, json.dumps(details, ensure_ascii=False)),
+        )
+
+
+def list_mission_events(mission_id, db_path=None, *, include_usage=False):
+    with _conn(db_path) as con:
+        rows = con.execute("SELECT * FROM mission_events WHERE mission_id=? AND (? OR event != 'model_usage') ORDER BY seq", (mission_id, include_usage))
+        events = [dict(row) for row in rows]
+    for event in events:
+        event["details"] = json.loads(event.pop("details_json"))
+    return events
+
+
+def _write_flow(con, project_id, data):
+    con.execute("INSERT OR REPLACE INTO orchestration(project_id,data) VALUES (?,?)",
+                (project_id, json.dumps(data, ensure_ascii=False)))
+
+
+def save_flow(project_id, data):
+    with _conn() as con:
+        _write_flow(con, project_id, data)
+
+
+def load_flows():
+    with _conn() as con:
+        return {row["project_id"]: json.loads(row["data"])
+                for row in con.execute("SELECT project_id,data FROM orchestration")}
+
+
+
+def add_attachment_session(owner):
+    with _conn() as con:
+        con.execute("INSERT INTO attachment_sessions VALUES (?)", (owner,))
+
+
+def has_attachment_session(owner):
+    with _conn() as con:
+        return con.execute("SELECT 1 FROM attachment_sessions WHERE owner=?", (owner,)).fetchone() is not None
+
+
+def _attachment_metadata(row):
+    return {key: row[key] for key in ("id", "name", "media_type")}
+
+
+def store_attachment(*, file_id, project_id, owner, upload_key, name, media_type, content, ttl, quota):
+    with _conn() as con:
+        con.execute("BEGIN IMMEDIATE")
+        now = time.time()
+        existing = con.execute(
+            "SELECT * FROM attachments WHERE owner=? AND project_id=? AND upload_key=?",
+            (owner, project_id, upload_key),
+        ).fetchone()
+        if existing:
+            if existing["name"] != name or existing["content"] != content:
+                raise ValueError("La clave de carga ya se usó con otro archivo.")
+            if existing["message_id"] is None:
+                con.execute("UPDATE attachments SET expires_at=? WHERE id=?", (now + ttl, existing["id"]))
+            return _attachment_metadata(existing)
+        active = con.execute(
+            "SELECT count(*) FROM attachments WHERE owner=? AND message_id IS NULL AND expires_at>?",
+            (owner, now),
+        ).fetchone()[0]
+        if active >= quota:
+            raise OverflowError("Hay demasiadas cargas temporales. Retira archivos o espera a que caduquen.")
+        con.execute(
+            "INSERT INTO attachments VALUES (?,?,?,?,?,?,?,?,NULL,NULL)",
+            (file_id, project_id, owner, upload_key, name, media_type, content, now + ttl),
+        )
+    return {"id": file_id, "name": name, "media_type": media_type}
+
+
+def discard_attachment(project_id, owner, upload_key):
+    with _conn() as con:
+        con.execute(
+            "DELETE FROM attachments WHERE project_id=? AND owner=? AND upload_key=? AND message_id IS NULL",
+            (project_id, owner, upload_key),
+        )
+
+
+def cleanup_attachments(now):
+    with _conn() as con:
+        return con.execute(
+            "DELETE FROM attachments WHERE message_id IS NULL AND expires_at<=?", (now,)
+        ).rowcount
+
+
+def _bind_attachments(con, message, *, owner, ids, mission_id, max_files, **_receipt):
+    if not ids:
+        return []
+    pid = message["project_id"]
+    count = con.execute(
+        "SELECT count(*) FROM attachments WHERE project_id=? AND mission_id=?", (pid, mission_id)
+    ).fetchone()[0]
+    if count + len(ids) > max_files or len(set(ids)) != len(ids):
+        raise ValueError(f"La misión admite hasta {max_files} adjuntos distintos.")
+    result = []
+    for file_id in ids:
+        row = con.execute(
+            """UPDATE attachments SET message_id=?, mission_id=?
+               WHERE id=? AND project_id=? AND owner=? AND message_id IS NULL AND expires_at>?
+               RETURNING id,name,media_type""",
+            (message["id"], mission_id, file_id, pid, owner, time.time()),
+        ).fetchone()
+        if row is None:
+            raise PermissionError("La carga no está disponible para este remitente y proyecto.")
+        result.append(_attachment_metadata(row))
+    return result
+
+
+def read_attachment(file_id, *, project_id=None, mission_id=None, owner=None):
+    with _conn() as con:
+        if owner is not None:
+            row = con.execute(
+                "SELECT * FROM attachments WHERE id=? AND owner=? AND message_id IS NOT NULL",
+                (file_id, owner),
+            ).fetchone()
+        else:
+            row = con.execute(
+                "SELECT * FROM attachments WHERE id=? AND project_id=? AND mission_id=?",
+                (file_id, project_id, mission_id),
+            ).fetchone()
+    return dict(row) if row else None
+
+
+def mission_attachments(project_id, mission_id):
+    with _conn() as con:
+        return [_attachment_metadata(row) for row in con.execute(
+            "SELECT id,name,media_type FROM attachments WHERE project_id=? AND mission_id=? ORDER BY rowid",
+            (project_id, mission_id),
+        )]
+
+
+def chat_send_receipt(owner, pid, send_key, fingerprint):
+    with _conn() as con:
+        row = con.execute(
+            "SELECT fingerprint,message FROM chat_send_receipts WHERE owner=? AND project_id=? AND send_key=?",
+            (owner, pid, send_key),
+        ).fetchone()
+    if row is None:
+        return None
+    if row["fingerprint"] != fingerprint:
+        raise ValueError("La clave de envío ya se usó con otro mensaje.")
+    return json.loads(row["message"])
+
+
+def read_flow(project_id):
+    with _conn() as con:
+        row = con.execute("SELECT data FROM orchestration WHERE project_id=?", (project_id,)).fetchone()
+    return json.loads(row["data"]) if row else None

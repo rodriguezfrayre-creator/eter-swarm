@@ -48,7 +48,7 @@ def test_preview_manager_start_serve_and_stop(tmp_path: Path) -> None:
                 with urllib.request.urlopen(info["url"], timeout=1.5) as resp:
                     body = resp.read().decode("utf-8")
                     break
-            except Exception:
+            except (OSError, UnicodeError):
                 time.sleep(0.15)
         assert "Hola Preview" in body
         assert 5 in pm.status_all()

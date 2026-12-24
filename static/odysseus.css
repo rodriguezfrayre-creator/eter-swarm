@@ -1,0 +1,31 @@
+/* Odysseus: shared surfaces layered over the existing application. */
+:root { --ody-ink:#3b1e36; --ody-light:#fbf4f8; --ody-accent:#e8b4d8; --ody-line:rgba(245,230,240,.15); }
+body { background:linear-gradient(rgba(29,17,28,.85),rgba(29,17,28,.85)),url('/static/assets/sekai/wallpaper.jpg') center/cover fixed; }
+.app-shell, .workspace, .content { background:transparent; min-width:0; }
+.rail, .topbar, .chat-shell, .fairy-brain-rail { backdrop-filter:blur(24px); -webkit-backdrop-filter:blur(24px); }
+.rail, .chat-shell, .fairy-brain-rail { background:rgba(42,25,40,.82); border:1px solid var(--ody-line); border-radius:24px; }
+.topbar { background:rgba(42,25,40,.72); border:1px solid var(--ody-line); border-radius:24px; }
+.chat-shell { overflow:hidden; }
+.chat-toolbar { border-bottom:1px solid var(--ody-line); }
+.chat-feed { min-width:0; }
+.chat-bubble { background:rgba(42,25,40,.85); border:1px solid var(--ody-line); color:#fbf4f8; border-radius:24px; overflow-wrap:anywhere; }
+.chat-bubble.is-user { background:#4a2559; color:#fff; margin-left:auto; border-radius:24px; }
+.chat-bubble-body pre { max-width:100%; overflow:auto; }
+.chat-composer { background:var(--ody-light); color:var(--ody-ink); border:0; border-radius:24px; margin:12px; box-shadow:0 12px 40px rgba(0,0,0,.2); }
+.chat-composer textarea { color:var(--ody-ink); background:transparent; }
+.chat-composer textarea::placeholder { color:#71596d; }
+.chat-composer .btn, .chat-composer .slot-chip, .status-pill, .nav-btn, .btn { border-radius:999px; }
+.chat-composer .btn-primary { background:#3b1e36; color:#fff; }
+.btn-primary { background:var(--ody-accent); color:var(--ody-ink); }
+button, a, input, textarea, select { transition:background-color .2s ease, border-color .2s ease, box-shadow .2s ease; }
+:focus-visible { outline:3px solid #e8b4d8; outline-offset:3px; }
+button:disabled { opacity:.55; }
+dialog { color:var(--ody-ink); background:var(--ody-light); border-radius:24px; max-width:min(94vw,720px); max-height:90dvh; }
+dialog::backdrop { background:rgba(29,17,28,.7); backdrop-filter:blur(8px); }
+@media (max-width:768px) {
+ .chat-shell { height:calc(100dvh - 150px); min-height:360px; }
+ .chat-composer { margin:8px; margin-bottom:max(8px,env(safe-area-inset-bottom)); }
+ .chat-composer .btn, .chat-composer .slot-chip { min-height:44px; }
+ dialog { width:100%; max-width:none; margin:auto 0 0; border-radius:24px 24px 0 0; padding-bottom:max(24px,env(safe-area-inset-bottom)); }
+}
+@media (prefers-reduced-motion:reduce) { *, *::before, *::after { animation-duration:.01ms !important; animation-iteration-count:1 !important; transition-duration:.01ms !important; scroll-behavior:auto !important; } }

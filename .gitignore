@@ -2,5 +2,16 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+.ruff_cache/
 *.db
+*.db-wal
+*.db-shm
+*.sqlite
 *.log
+.recovery/
+work/
+entregas-*/
+--help/
+.codex/
+.aws/
+.agents/

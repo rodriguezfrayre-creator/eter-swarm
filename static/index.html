@@ -2,34 +2,103 @@
 <html lang="es" data-theme="sekai-eter">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#f7f9fc">
+  <link rel="icon" href="/static/assets/sekai/eter-orbit.svg">
   <title>.eter Swarm — Mission Control</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="preload" href="/static/assets/sekai/GoogleSansFlex.ttf" as="font" type="font/ttf" crossorigin>
   <link rel="stylesheet" href="/static/themes.css?v=4.5">
-  <link rel="stylesheet" href="/static/styles.css?v=4.5">
+  <link rel="stylesheet" href="/static/styles.css?v=4.6">
+  <link rel="stylesheet" href="/static/odysseus.css?v=1">
+  <link rel="stylesheet" href="/static/conversation.css?v=1">
+  <link rel="stylesheet" href="/static/chat-history.css?v=1">
+  <link rel="stylesheet" href="/static/studio.css?v=3">
+  <link rel="stylesheet" href="/static/workspace.css?v=1">
+  <link rel="stylesheet" href="/static/sections.css">
+  <link rel="stylesheet" href="/static/workbench.css?v=8">
+  <link rel="stylesheet" href="/static/odyssey.css?v=1">
+  <link rel="stylesheet" href="/static/studio-plus.css?v=22">
+  <link rel="stylesheet" href="/static/compact.css?v=8">
+  <link rel="stylesheet" href="/static/minions.css?v=1">
+  <link rel="stylesheet" href="/static/accounts.css?v=2">
+  <link rel="stylesheet" href="/static/remote.css?v=2">
 </head>
-<body>
+<body data-view="chat">
+  <svg width="0" height="0" aria-hidden="true" style="position:absolute"><defs>
+    <symbol id="wi-chat" viewBox="0 0 24 24"><path d="M4 4h16v12H9l-5 4z"/></symbol>
+    <symbol id="wi-board" viewBox="0 0 24 24"><path d="M4 4h16v16H4zM10 4v16m5-16v16"/></symbol>
+    <symbol id="wi-team" viewBox="0 0 24 24"><path d="M15 20v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2M9 4a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7M16 4a3.5 3.5 0 0 1 0 7m1 3q4 0 4 6"/></symbol>
+    <symbol id="wi-more" viewBox="0 0 24 24"><path d="M4 12h.2M12 12h.2M20 12h.2" stroke-width="3.5"/></symbol>
+    <symbol id="wi-gauge" viewBox="0 0 24 24"><path d="M4 18a10 10 0 1 1 16 0M12 14l5-6M12 14h.1"/></symbol>
+    <symbol id="wi-model" viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7zM3 7l9 5 9-5m-9 5v10"/></symbol>
+    <symbol id="wi-changes" viewBox="0 0 24 24"><path d="M8 7l-5 5 5 5m8-10 5 5-5 5M14 4l-4 16"/></symbol>
+    <symbol id="wi-shield" viewBox="0 0 24 24"><path d="M12 2 4 5v6q0 6 8 11 8-5 8-11V5zM9 12l2 2 4-5"/></symbol>
+    <symbol id="wi-cross" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></symbol>
+    <symbol id="wi-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="wi-steps" viewBox="0 0 24 24"><path d="M4 6h.3M4 12h.3M4 18h.3M9 6h11M9 12h11M9 18h11"/></symbol>
+    <symbol id="wi-list" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></symbol>
+    <symbol id="wi-memory" viewBox="0 0 24 24"><path d="M5 4h14v16H5zM9 4v16"/></symbol>
+    <symbol id="wi-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+    <symbol id="wi-check" viewBox="0 0 24 24"><path d="M4 12l5 5L20 6"/></symbol>
+<symbol id="wi-skill" viewBox="0 0 24 24"><path d="M12 2 3 7l9 5 9-5-9-5ZM3 12l9 5 9-5M3 17l9 5 9-5"/></symbol>
+<symbol id="wi-image" viewBox="0 0 24 24"><path d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM3 17l5-5 4 4 5-6 4 5M9 8a1 1 0 1 0-2 0 1 1 0 1 0 2 0"/></symbol>
+<symbol id="wi-find" viewBox="0 0 24 24"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6"/></symbol>
+<symbol id="wi-clock" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v5l3 2"/></symbol>
+<symbol id="wi-clip" viewBox="0 0 24 24"><path d="M8 12l7-7a3 3 0 1 1 4 4L9 19a5 5 0 1 1-7-7l9-9M6 15l9-9"/></symbol>
+  </defs></svg>
+  <a class="skip-content" href="#mainContent">Saltar al contenido</a>
   <div class="app-shell">
-    <!-- Left Navigation Rail: 5 crisp destinations + quiet live unit strip -->
-    <aside class="rail" aria-label="Navegación principal">
+    <div id="studioDrawerBackdrop" hidden></div>
+    <aside id="mainRail" class="rail" aria-label="Navegación principal">
       <div class="brand-block">
         <div class="brand-mark" aria-hidden="true">
-          <svg class="brand-logo-svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5"/></svg>
+          <img class="brand-logo-img" src="/static/assets/sekai/eter-orbit.svg" width="32" height="32" alt="">
         </div>
         <div class="brand-copy">
           <h1 id="brandTitle" class="brand-title">.eter Swarm</h1>
-          <p id="brandSub" class="brand-sub">5 Cloud · 1 Local</p>
+          <p id="brandSub" class="brand-sub">5 Codex · Go · 1 Local</p>
         </div>
+        <button id="studioDrawerClose" class="btn studio-icon-btn" type="button" aria-label="Cerrar menú">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+
+      <div class="rail-chats">
+        <button id="newChatBtn" class="rail-action" type="button">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8M17 4l3 3m-10 8 4-1 7-7a2.1 2.1 0 0 0-3-3l-7 7z"/></svg>
+          <span>Nuevo chat</span>
+        </button>
+        <button id="chatHistoryBtn" class="btn studio-icon-btn" type="button" title="Historial de chats" aria-label="Historial de chats">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2.4 7M3 5v6h6m3-4v5l3 2"/></svg>
+        </button>
+      </div>
+      <section class="studio-projects" aria-labelledby="studioProjectsHeading">
+        <div class="studio-projects-head">
+          <button id="projectsDisclosure" class="projects-disclosure" type="button" aria-expanded="false" aria-controls="studioProjectsList"><span id="studioProjectsHeading">Proyectos</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+          <button id="studioNewProjectBtn" class="btn studio-icon-btn" type="button" aria-label="Crear proyecto" title="Crear proyecto">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+        </div>
+        <div id="studioProjectsList" hidden><p>Conectando…</p></div>
+      </section>
+
+      <button class="roster-toggle btn btn-sm" id="rosterToggle" type="button" aria-expanded="false" aria-controls="unitRoster">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-team"/></svg>
+        Mis minions
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-down"/></svg>
+      </button>
+      <div class="rail-roster-section" id="unitRoster">
+        <p class="rail-section-label">Chats y rutinas</p>
+        <div class="mini-roster" id="miniRoster"></div>
+        <button class="btn btn-sm" data-agent-add type="button">+ Agregar agente</button>
       </div>
 
       <nav class="nav-list" aria-label="Vistas">
-        <button class="nav-btn" data-view="chat" type="button">
+        <button class="nav-btn is-active" data-view="chat" aria-current="page" type="button">
           <svg class="icon" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-          <span>Chat Estudio</span>
+          <span>Chat</span>
         </button>
-        <button class="nav-btn is-active" data-view="squad" type="button">
+        <button class="nav-btn" data-view="squad" type="button">
           <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
           <span>Escuadrón</span>
         </button>
@@ -47,98 +116,71 @@
         </button>
       </nav>
 
-      <div class="rail-roster-section">
-        <p class="rail-section-label">Unidades</p>
-        <div class="mini-roster" id="miniRoster"></div>
-      </div>
-
+      <div class="studio-toolbox"><h2>Herramientas</h2>
+        <button type="button" class="studio-link" data-odyssey="library"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-memory"/></svg><span>Biblioteca</span></button>
+        <button type="button" class="studio-link" data-odyssey="tasks"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-clock"/></svg><span>Tareas programadas</span></button>
+        <button type="button" class="studio-link" data-tool="skills" aria-label="Skills" title="Skills"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-skill"/></svg><span>Skills</span></button><button type="button" class="studio-link" data-tool="images" aria-label="Referencias" title="Referencias"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-image"/></svg><span>Referencias</span></button><button type="button" class="studio-link" data-tool="actions" aria-label="Buscar acciones" title="Buscar acciones"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-find"/></svg><span>Buscar acciones</span></button></div>
       <div class="rail-footer">
-        <label class="field">
-          <span class="field-label">Tema</span>
-          <select id="themeSelect" class="theme-select" aria-label="Seleccionar tema visual">
-            <option value="ios-liquid-glass">iOS 27 · Liquid Glass</option>
-            <option value="sekai-eter">Sekai de Eter</option>
-            <option value="sekaipop-zzz">SekaiPop × ZZZ</option>
-            <option value="astral-hsr">Astral Express · HSR</option>
-            <option value="new-eridu">New Eridu · ZZZ</option>
-            <option value="eter-sync">.eter Wallpaper Sync</option>
-          </select>
-        </label>
+        <div class="telemetry-strip mono-num" aria-live="polite">
+          <span class="telemetry-kv"><span id="statAuth" class="telemetry-val">—</span> con sesión</span>
+          <span class="telemetry-sep" aria-hidden="true">/</span>
+          <span class="telemetry-kv"><span id="statRunning" class="telemetry-val">0</span> activos</span>
+          <span class="telemetry-sep" aria-hidden="true">/</span>
+          <span class="telemetry-kv"><span id="statWs" class="telemetry-val">Conectando</span></span>
+        </div>
+        <button id="stopAllBtn" aria-label="Detener todas las unidades" class="btn btn-sm btn-danger" type="button">
+          <svg class="icon icon-sm" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>
+          Detener
+        </button>
+
       </div>
     </aside>
 
     <!-- Main Workspace -->
     <div class="workspace">
-      <header class="topbar">
-        <div class="topbar-left">
-          <h2 id="pageHeading" class="page-heading">Escuadrón</h2>
-          <div class="telemetry-strip mono-num" aria-live="polite">
-            <span class="telemetry-kv"><span id="statAuth" class="telemetry-val">0/6</span> listas</span>
-            <span class="telemetry-sep" aria-hidden="true">/</span>
-            <span class="telemetry-kv"><span id="statRunning" class="telemetry-val">0</span> activos</span>
-            <span class="telemetry-sep" aria-hidden="true">/</span>
-            <span class="telemetry-kv"><span id="statWs" class="telemetry-val">Conectando</span></span>
-          </div>
+      <header class="studio-workspace-header">
+        <button class="btn studio-icon-btn" data-studio-drawer-open type="button" aria-label="Abrir menú" aria-controls="mainRail" aria-expanded="false" aria-haspopup="dialog">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+        </button>
+        <div class="studio-heading">
+          <h2 id="pageHeading" class="page-heading" tabindex="-1">Chat Estudio</h2>
+          <span id="workspaceProject"></span>
         </div>
-        <div class="topbar-actions">
-          <select id="projectSelect" class="field-select topbar-project-select" aria-label="Proyecto activo"></select>
-          <button id="newProjectBtn" class="btn btn-sm btn-ghost" type="button" title="Crear nuevo proyecto">+ Proyecto</button>
-          <button id="stopAllBtn" class="btn btn-sm btn-danger" type="button">
-            <svg class="icon icon-sm" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>
-            Detener
-          </button>
-        </div>
+        <button id="workspaceChatBtn" class="btn" type="button">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          Chat
+        </button>
       </header>
 
-      <main class="content">
+      <main class="content" id="mainContent" tabindex="-1">
         <!-- View 1: Squad (7 Units + Quotas & OpenCode Go Models) -->
-        <section id="view-squad" class="view-panel is-visible" aria-label="Escuadrón y cuotas">
-          <div class="subtab-bar" role="tablist" aria-label="Secciones de Escuadrón">
+        <section id="view-squad" class="view-panel" aria-label="Escuadrón y cuotas">
+          <div class="subtab-bar" role="group" aria-label="Secciones de Escuadrón">
             <button class="subtab-btn is-active" data-squad-subtab="units" type="button">Unidades</button>
-            <button class="subtab-btn" data-squad-subtab="quotas" type="button">Cuotas y OpenCode Go</button>
+            <button class="subtab-btn" data-squad-subtab="quotas" type="button">Cuotas</button>
           </div>
 
           <div id="subtab-squad-units" class="subtab-panel is-visible">
-            <details class="project-bar">
-              <summary class="project-bar-summary">
-                <div class="project-bar-meta">
-                  <span class="project-bar-label">Repo</span>
-                  <code id="projectCwdPreview" class="project-bar-path">/home/eter/.config/quickshell</code>
-                </div>
-                <div class="project-bar-actions">
-                  <span class="project-bar-hint">Configurar repo, gates y VRAM</span>
-                </div>
-              </summary>
-              <div class="project-bar-body">
-                <div class="project-bar-grid">
-                  <label class="field">
-                    <span class="field-label">Directorio de trabajo por defecto</span>
-                    <input id="defaultCwdInput" class="field-input" type="text" placeholder="/home/eter/...">
-                  </label>
-                  <label class="field">
-                    <span class="field-label">Quality Gates (separados por <code>;</code>)</span>
-                    <input id="qualityGatesInput" class="field-input" type="text" placeholder="python3 -m py_compile server.py ; .venv/bin/pytest -q">
-                  </label>
-                  <label class="toggle-row project-bar-toggle">
-                    <span>Aislar con Git Worktree</span>
-                    <input id="quickWorktreeToggle" type="checkbox" checked>
-                  </label>
-                </div>
-                <div class="project-bar-foot">
-                  <div class="project-bar-foot-left">
-                    <button id="refreshAuthBtn" class="btn btn-sm btn-ghost" type="button">Verificar cuentas</button>
-                    <button id="unloadVramBtn" class="btn btn-sm btn-ghost" type="button" title="Descarga modelos locales de Ollama para liberar la RTX 3050">Liberar VRAM</button>
-                  </div>
-                  <button id="saveCwdBtn" class="btn btn-sm btn-primary" type="button">Guardar ajustes</button>
-                </div>
-              </div>
-            </details>
-
+            <button type="button" id="unitAlert" class="priority-strip" hidden></button>
+            <div class="unit-labels" aria-hidden="true"><span id="unitCount">Unidades</span><span class="unit-status-label">Estado</span><span>5 h libres</span><span>7 d libres</span></div>
             <div id="squadGrid" class="squad-grid"></div>
           </div>
 
           <div id="subtab-squad-quotas" class="subtab-panel">
             <div id="quotasSummaryGrid" class="quotas-summary-grid"></div>
+
+            <details class="panel-box" id="phaseUsagePanel">
+              <summary>Consumo por fase del proyecto</summary>
+              <p class="quiet-meta">Datos desde la actualización. Entrada según cada proveedor; caché y razonamiento van separados. El razonamiento puede estar incluido en salida. — significa sin dato.</p>
+              <button id="refreshPhaseUsage" class="btn btn-sm" type="button">Actualizar consumo</button>
+              <p id="phaseUsageStatus" class="quiet-meta" role="status">Abre este panel para consultar las mediciones.</p>
+              <div class="oc-table-wrap" tabindex="0" role="region" aria-label="Consumo de tokens por fase">
+                <table class="oc-table">
+                  <thead><tr><th>Fase</th><th>Proveedor</th><th>Intentos / fallidos</th><th>Con datos</th><th>Entrada</th><th>Caché lectura / escritura</th><th>Salida</th><th>Razonamiento</th></tr></thead>
+                  <tbody id="phaseUsageRows"></tbody>
+                </table>
+              </div>
+            </details>
 
             <div class="panel-box">
               <div class="panel-head-row">
@@ -159,7 +201,7 @@
                 </div>
               </div>
 
-              <div class="oc-table-wrap">
+              <div class="oc-table-wrap" tabindex="0" role="region" aria-label="Tabla de modelos de OpenCode Go">
                 <table class="oc-table">
                   <thead>
                     <tr>
@@ -191,194 +233,29 @@
         </section>
 
         <!-- View 2: Missions (Unified Kanban & Pipeline + Broadcast/Equipo + Comparador) -->
-        <section id="view-missions" class="view-panel" aria-label="Misiones, Kanban, Broadcast y Diffs">
-          <div class="subtab-bar" role="tablist" aria-label="Secciones de Misiones">
-            <button class="subtab-btn is-active" data-mission-subtab="kanban" type="button">Kanban y Pipeline</button>
-            <button class="subtab-btn" data-mission-subtab="broadcast" type="button">Broadcast y Equipo</button>
+        <section id="view-missions" class="view-panel" aria-label="Misiones, progreso y diffs">
+          <div class="subtab-bar" role="group" aria-label="Secciones de Misiones">
+            <button class="subtab-btn is-active" data-mission-subtab="kanban" type="button">Plan y progreso</button>
             <button class="subtab-btn" data-mission-subtab="compare" type="button">Comparador y Diffs</button>
           </div>
 
           <!-- Subtab 2A: Kanban & Pipeline -->
           <div id="subtab-mission-kanban" class="subtab-panel is-visible">
-            <div class="mission-layout">
-              <div class="panel-box cream-panel">
-                <h3 class="panel-title">Pipeline en 3 etapas</h3>
-                <div class="form-grid-2">
-                  <label class="field">
-                    <span class="field-label">Título</span>
-                    <input id="pipeTitle" class="field-input" type="text" value="Feature Swarm">
-                  </label>
-                  <label class="field">
-                    <span class="field-label">Repo objetivo</span>
-                    <input id="pipeCwd" class="field-input" type="text" placeholder="/home/eter/...">
-                  </label>
-                </div>
-                <div class="form-grid-3">
-                  <label class="field">
-                    <span class="field-label">1. Plan</span>
-                    <select id="pipePlanner" class="field-select">
-                      <option value="1" selected>UNIT-01 · Astra Prime</option>
-                      <option value="2">UNIT-02 · Hoshimi UI</option>
-                      <option value="3">UNIT-03 · Silver Core</option>
-                      <option value="4">UNIT-04 · Stelle QA</option>
-                      <option value="7">UNIT-07 · OpenCode Go</option>
-                    </select>
-                  </label>
-                  <label class="field">
-                    <span class="field-label">2. Builder</span>
-                    <select id="pipeBuilder" class="field-select">
-                      <option value="3" selected>UNIT-03 · Silver Core</option>
-                      <option value="7">UNIT-07 · OpenCode Go</option>
-                      <option value="1">UNIT-01 · Astra Prime</option>
-                      <option value="2">UNIT-02 · Hoshimi UI</option>
-                      <option value="5">UNIT-05 · Bangboo Ops</option>
-                      <option value="6">UNIT-06 · Fairy Local</option>
-                    </select>
-                  </label>
-                  <label class="field">
-                    <span class="field-label">3. Auditor QA</span>
-                    <select id="pipeQa" class="field-select">
-                      <option value="4" selected>UNIT-04 · Stelle QA</option>
-                      <option value="7">UNIT-07 · OpenCode Go</option>
-                      <option value="1">UNIT-01 · Astra Prime</option>
-                      <option value="3">UNIT-03 · Silver Core</option>
-                    </select>
-                  </label>
-                </div>
-                <label class="field">
-                  <span class="field-label">Objetivo</span>
-                  <textarea id="pipeGoal" class="field-textarea" rows="3" placeholder="Describe qué construir, refactorizar o corregir"></textarea>
-                </label>
-                <div class="panel-actions-end">
-                  <button id="launchPipeBtn" class="btn btn-primary" type="button">Lanzar pipeline</button>
-                </div>
+            <div id="missionPriority" class="priority-strip" hidden></div>
+            <div class="panel-box cream-panel">
+              <div class="panel-head-row">
+                <h3 id="planTitle" class="panel-title">Plan del líder</h3>
+                <button class="btn btn-sm btn-primary" type="button" id="openLeaderChat">Ir al chat</button>
               </div>
-
-              <div class="panel-box cream-panel">
-                <h3 class="panel-title">Nueva tarjeta Kanban</h3>
-                <label class="field">
-                  <span class="field-label">Título</span>
-                  <input id="kbTitle" class="field-input" type="text" placeholder="Ej: Pulir sidebar derecho">
-                </label>
-                <div class="form-grid-2">
-                  <label class="field">
-                    <span class="field-label">Unidad</span>
-                    <select id="kbSlot" class="field-select">
-                      <option value="1">UNIT-01 · Arquitecto</option>
-                      <option value="2">UNIT-02 · Frontend</option>
-                      <option value="3" selected>UNIT-03 · Backend</option>
-                      <option value="4">UNIT-04 · QA</option>
-                      <option value="5">UNIT-05 · Ops</option>
-                      <option value="6">UNIT-06 · Fairy Local</option>
-                      <option value="7">UNIT-07 · OpenCode Go</option>
-                    </select>
-                  </label>
-                  <label class="field">
-                    <span class="field-label">Worktree</span>
-                    <select id="kbWorktree" class="field-select">
-                      <option value="1" selected>Sí (aislado)</option>
-                      <option value="0">No (directo)</option>
-                    </select>
-                  </label>
-                </div>
-                <label class="field">
-                  <span class="field-label">Depende de (opcional)</span>
-                  <select id="kbDepends" class="field-select">
-                    <option value="">Sin dependencia</option>
-                  </select>
-                </label>
-                <label class="field">
-                  <span class="field-label">Instrucción</span>
-                  <textarea id="kbPrompt" class="field-textarea" rows="3" placeholder="Prompt para la unidad"></textarea>
-                </label>
-                <div class="panel-actions-between">
-                  <button id="runDagBtn" class="btn btn-sm" type="button">Ejecutar cola DAG</button>
-                  <button id="addKanbanBtn" class="btn btn-primary" type="button">Añadir a cola</button>
-                </div>
-              </div>
+              <button id="planObjectiveToggle" class="btn btn-sm" type="button" aria-controls="planTitle" aria-expanded="false" hidden>Ver objetivo completo</button>
+              <p id="planSummary" class="quiet-meta" role="status"></p>
             </div>
-
             <div id="pipelinesStrip" class="stack-8"></div>
-            <div id="kanbanBoard" class="kanban-board"></div>
-          </div>
-
-          <!-- Subtab 2B: Broadcast & Team -->
-          <div id="subtab-mission-broadcast" class="subtab-panel">
-            <div class="mission-layout">
-              <div class="panel-box cream-panel">
-                <div class="panel-head-row">
-                  <h3 class="panel-title">Despacho coordinado</h3>
-                  <div class="mode-switch" role="tablist" aria-label="Modo de misión">
-                    <button class="mode-btn is-active" data-mode="broadcast" type="button">Broadcast</button>
-                    <button class="mode-btn" data-mode="team" type="button">Por roles</button>
-                  </div>
-                </div>
-
-                <div class="form-grid-2">
-                  <label class="field">
-                    <span class="field-label">Título</span>
-                    <input id="missionTitle" class="field-input" type="text" value="Misión Swarm">
-                  </label>
-                  <label class="field">
-                    <span class="field-label">Directorio objetivo</span>
-                    <input id="missionCwd" class="field-input" type="text" placeholder="/home/eter/...">
-                  </label>
-                </div>
-
-                <div>
-                  <span class="field-label field-label-block">Unidades participantes</span>
-                  <div id="missionSlotPicker" class="slot-picker"></div>
-                </div>
-
-                <label class="field">
-                  <span id="missionPromptLabel" class="field-label">Instrucción maestra</span>
-                  <textarea id="missionPrompt" class="field-textarea" rows="5" placeholder="Describe la tarea, archivos o criterios de verificación"></textarea>
-                </label>
-
-                <div id="teamPromptsContainer" class="team-prompts-grid" style="display:none;"></div>
-
-                <div id="missionDropzone" class="img-dropzone">
-                  <div class="panel-head-row">
-                    <span>Capturas adjuntas (arrastra o pega con <code>Ctrl+V</code>)</span>
-                    <input id="missionFileInput" type="file" accept="image/*" multiple style="display:none;">
-                    <button id="missionPickImgBtn" class="btn btn-sm" type="button">Adjuntar imagen</button>
-                  </div>
-                  <div id="missionImgStrip" class="img-strip"></div>
-                </div>
-
-                <div class="toggle-row">
-                  <div>
-                    <div class="toggle-title">Aislamiento Git Worktree</div>
-                    <div class="toggle-sub">Cada unidad trabaja en su propia rama sin pisar a las demás.</div>
-                  </div>
-                  <input id="missionWorktree" type="checkbox" checked>
-                </div>
-
-                <div class="panel-actions-end">
-                  <button id="launchMissionBtn" class="btn btn-primary" type="button">
-                    <svg class="icon icon-sm" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-                    Lanzar misión
-                  </button>
-                </div>
-              </div>
-
-              <div class="panel-box">
-                <h3 class="panel-title">Modos de despacho</h3>
-                <div class="info-stack">
-                  <div>
-                    <strong class="info-heading">Broadcast</strong>
-                    <p class="info-copy">Envía el mismo prompt a varias unidades a la vez para comparar planes o código lado a lado en Comparador y Diffs.</p>
-                  </div>
-                  <div>
-                    <strong class="info-heading">Por roles</strong>
-                    <p class="info-copy">Reparte subtareas distintas por unidad. Si dejas vacío el campo de una unidad, hereda la instrucción maestra etiquetada con su rol.</p>
-                  </div>
-                  <div>
-                    <strong class="info-heading">Supervisor CLI</strong>
-                    <p class="info-copy">Las órdenes enviadas vía <code>eter-swarm</code> aparecen aquí en vivo con su streaming y diffs.</p>
-                  </div>
-                </div>
-              </div>
+            <select id="laneSelect" aria-label="Filtrar por estado"></select>
+            <div id="lanePicker" role="group" aria-label="Filtrar por estado"></div>
+            <div class="board-layout">
+              <div id="kanbanBoard" class="kanban-board"></div>
+              <aside id="taskPeek" aria-label="Detalle de tarea" hidden></aside>
             </div>
           </div>
 
@@ -394,172 +271,280 @@
 
         <!-- View 3: Shared Memory Docs -->
         <section id="view-docs" class="view-panel" aria-label="Documentos y memoria compartida">
-          <div class="panel-box cream-panel">
-            <div class="panel-head-row">
+          <div class="subtab-bar" role="group" aria-label="Secciones de memoria">
+            <button type="button" class="subtab-btn is-active" data-memory="documents" aria-pressed="true">Documentos</button>
+            <button type="button" class="subtab-btn" data-memory="library" aria-pressed="false">Biblioteca</button>
+            <button type="button" class="subtab-btn" data-memory="research" aria-pressed="false">Investigar</button>
+          </div>
+          <div id="memoryDocuments">
+            <div class="doc-directory">
+              <input type="search" id="docSearch" class="field-input" placeholder="Buscar en memoria" aria-label="Buscar en nombres y contenido">
+              <p class="quiet-meta" id="docEmpty" hidden>Sin resultados</p>
               <div class="inline-actions" id="docTabs">
-                <button class="slot-chip is-selected" type="button" data-doc="CONTEXTO_ETER.md">CONTEXTO_ETER.md</button>
-                <button class="slot-chip" type="button" data-doc="SPEC.md">SPEC.md</button>
-                <button class="slot-chip" type="button" data-doc="ARCHITECTURE.md">ARCHITECTURE.md</button>
-                <button class="slot-chip" type="button" data-doc="DECISIONS.md">DECISIONS.md</button>
-                <button class="slot-chip" type="button" data-doc="KNOWLEDGE.md">KNOWLEDGE.md</button>
+                <button class="slot-chip is-selected" type="button" data-doc="CONTEXTO_ETER.md" title="CONTEXTO_ETER.md">Contexto</button>
+                <button class="slot-chip" type="button" data-doc="SPEC.md" title="SPEC.md">Especificación</button>
+                <button class="slot-chip" type="button" data-doc="ARCHITECTURE.md" title="ARCHITECTURE.md">Arquitectura</button>
+                <button class="slot-chip" type="button" data-doc="DECISIONS.md" title="DECISIONS.md">Decisiones</button>
+                <button class="slot-chip" type="button" data-doc="KNOWLEDGE.md" title="KNOWLEDGE.md">Conocimiento</button>
               </div>
+              </div>
+            <div class="panel-box cream-panel">
+              <div class="doc-toolbar">
+                <strong id="memoryFile"></strong>
+                <button class="btn" type="button" id="toggleDocEditor">Editar</button>
+              </div>
+              <article id="memoryRead" class="markdown-body" tabindex="0" aria-label="Lectura del documento"></article>
               <label class="toggle-row project-bar-toggle">
-                <span>Inyectar memoria a los agentes</span>
+                <span>Compartir memoria con el líder</span>
                 <input id="injectContextToggle" type="checkbox" checked>
               </label>
-            </div>
-            <textarea id="docEditor" class="field-textarea doc-editor-area" rows="18"></textarea>
+            <textarea id="docEditor" hidden aria-label="Contenido del documento" class="field-textarea doc-editor-area" rows="18"></textarea>
             <div class="panel-actions-between">
               <span id="docPathHint" class="quiet-meta">Guardado en ~/.config/eter-swarm/</span>
-              <button id="saveDocBtn" class="btn btn-primary" type="button">Guardar documento</button>
+              <button id="saveDocBtn" hidden class="btn btn-primary" type="button">Guardar documento</button>
             </div>
           </div>
-        </section>
-
-        <!-- View 4: Studio Chat (Full-height spacious debate room + Fairy Brain Rail) -->
-        <section id="view-chat" class="view-panel" aria-label="Chat Estudio del proyecto">
-          <div class="chat-studio-layout">
-            <div class="chat-shell">
-              <div class="chat-toolbar">
-                <div class="chat-toolbar-left">
-                  <label class="chat-ctrl-inline">
-                    <span class="field-label">Sala</span>
-                    <select id="chatTargetSelect" class="field-select chat-select-auto">
-                      <option value="-1" selected>Sala de Debate (usa @)</option>
-                      <option value="6">Directo: UNIT-06 · Fairy Local</option>
-                      <option value="0">Directo: UNIT-00 · Antigravity</option>
-                      <option value="1">Directo: UNIT-01 · Astra Prime</option>
-                      <option value="3">Directo: UNIT-03 · Silver Core</option>
-                      <option value="4">Directo: UNIT-04 · Stelle QA</option>
-                      <option value="1,3,6">Comparar ×3</option>
-                      <option value="0,1,3,4,6">Consejo completo</option>
-                    </select>
-                  </label>
-
-                  <details class="chat-options-menu">
-                    <summary class="btn btn-sm btn-ghost">Opciones de Fairy</summary>
-                    <div class="chat-options-popover">
-                      <label class="field">
-                        <span class="field-label">Modo cognitivo</span>
-                        <select id="chatCognitiveMode" class="field-select">
-                          <option value="auto" selected>Auto (AdaMEM)</option>
-                          <option value="fast">Rápido (&lt;1s)</option>
-                          <option value="reflect">Reflexión crítica</option>
-                          <option value="deep">Deep Research</option>
-                        </select>
-                      </label>
-                      <label class="field">
-                        <span class="field-label">Búsqueda web</span>
-                        <select id="chatWebMode" class="field-select">
-                          <option value="auto" selected>Auto</option>
-                          <option value="always">Siempre</option>
-                          <option value="off">Offline</option>
-                        </select>
-                      </label>
-                      <label class="chat-opt-check">
-                        <input id="chatAutoLearnChk" type="checkbox" checked>
-                        <span>Auto-aprender en KNOWLEDGE.md</span>
-                      </label>
-                      <label class="chat-opt-check">
-                        <input id="chatResumeChk" type="checkbox">
-                        <span>Continuar hilo en Cloud</span>
-                      </label>
-                    </div>
-                  </details>
-                </div>
-                <div class="chat-toolbar-right">
-                  <button id="clearChatBtn" class="btn btn-sm btn-ghost" type="button">Limpiar</button>
-                </div>
+          </div>
+          <aside id="memoryResources" hidden class="panel-box fairy-brain-rail" aria-label="Base de conocimiento del proyecto">
+            <div class="fairy-brain-head">
+              <div>
+                <h3 class="panel-title">Cerebro del proyecto</h3>
+                <p class="fairy-brain-sub">Memoria <code>KNOWLEDGE.md</code></p>
               </div>
+              <span id="knowledgeCountBadge" class="quiet-count mono-num">0 temas</span>
+            </div>
 
-              <div class="chat-feed-wrap">
-                <div id="chatFeed" class="chat-feed"></div>
-                <button id="chatJumpBottomBtn" class="chat-jump-btn" type="button" hidden>
-                  ↓ Últimos mensajes
-                </button>
-              </div>
-
-              <div id="chatComposerBox" class="panel-box cream-panel chat-composer">
-                <div id="mentionPopup" class="mention-popup" role="listbox" aria-label="Etiquetar agente" hidden></div>
-                <div id="chatImgStrip" class="chat-img-strip" hidden></div>
-                <input id="chatFileInput" type="file" accept="image/*" multiple hidden>
-                <textarea id="chatInput" class="field-textarea chat-textarea" rows="2" placeholder="Escribe @ para etiquetar · Ctrl+V pega capturas · Enter envía"></textarea>
-                <div class="chat-composer-bar">
-                  <div id="chatQuickChips" class="chat-composer-hints">
-                    <button class="slot-chip chat-cmd-chip" type="button" data-quick-slot="0" data-insert-mention="@antigravity ">@antigravity</button>
-                    <button class="slot-chip chat-cmd-chip" type="button" data-quick-slot="6" data-insert-mention="@fairy ">@fairy</button>
-                    <button class="slot-chip chat-cmd-chip" type="button" data-insert-mention="@todos ">@todos</button>
-                    <button class="slot-chip chat-cmd-chip" type="button" data-insert-cmd="/deep ">/deep</button>
-                  </div>
-                  <div class="inline-actions">
-                    <button id="chatAttachBtn" class="btn btn-sm" type="button" title="Adjuntar imagen o pegar con Ctrl+V">Imagen</button>
-                    <button id="chatSendBtn" class="btn btn-primary" type="button">Enviar</button>
-                  </div>
-                </div>
+            <div class="fairy-learn-box">
+              <label class="field-label" for="learnTopicInput">Investigar tema</label>
+              <div class="fairy-learn-row">
+                <input id="learnTopicInput" class="field-input" type="text" placeholder="Ej: Hyprland 0.50">
+                <button id="learnTopicBtn" class="btn btn-sm btn-primary" type="button">Proponer</button>
               </div>
             </div>
 
-            <aside class="panel-box fairy-brain-rail" aria-label="Base de conocimiento de Fairy y Puente Supervisor">
-              <div class="fairy-brain-head">
-                <div>
-                  <h3 class="panel-title">Cerebro de Fairy</h3>
-                  <p class="fairy-brain-sub">Memoria <code>KNOWLEDGE.md</code></p>
-                </div>
-                <span id="knowledgeCountBadge" class="quiet-count mono-num">0 temas</span>
+            <div class="library-box" id="fairyLibraryBox">
+              <div class="panel-head-row">
+                <span class="field-label">Biblioteca local</span>
+                <input id="libraryFileInput" type="file" accept=".pdf,.md,.markdown,.txt,.rst,.py,.qml,.json" multiple hidden>
+                <button id="libraryUploadBtn" class="btn btn-sm" type="button">Subir archivo</button>
               </div>
+              <div id="libraryDocList" class="library-doc-list"></div>
+            </div>
 
-              <div id="antigravityBridgeBox" class="bridge-status-card">
-                <div class="panel-head-row">
-                  <strong id="agBridgeTitle" class="bridge-title">UNIT-00 · Antigravity</strong>
-                  <span id="agBridgeBadge" class="status-pill status-done">MCP Activo</span>
-                </div>
-                <div id="agBridgeDetail" class="bridge-detail">Conectado vía MCP global.</div>
+            <div id="knowledgeList" class="knowledge-list"></div>
+
+            <div class="fairy-brain-foot">
+              <button id="openKnowledgeDocBtn" class="btn btn-sm btn-ghost full-width" type="button">Editar KNOWLEDGE.md</button>
+            </div>
+          </aside>
+        </section>
+
+        <section id="view-chat" class="view-panel is-visible" aria-label="Chat con el líder">
+          <div class="chat-shell">
+            <header class="chat-toolbar">
+              <button id="studioDrawerOpen" data-studio-drawer-open class="btn studio-icon-btn" type="button" aria-label="Abrir menú" aria-controls="mainRail" aria-expanded="false" aria-haspopup="dialog">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+              </button>
+              <button type="button" class="studio-heading" id="agentHeading" aria-haspopup="dialog" aria-controls="agentChooser">
+                <strong id="chatProjectBadge" aria-live="polite">Conectando…</strong>
+                <span id="chatLeaderName"></span>
+              </button>
+              <span id="chatStage" role="status"></span>
+              <div class="studio-chat-actions">
+                <button id="historyPanelToggle" class="btn" type="button" aria-expanded="false" aria-controls="conversationHistory" aria-label="Historial" title="Historial"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-clock"/></svg><span>Historial</span></button>
+                <button id="inlineChanges" class="btn" type="button" aria-expanded="false" aria-controls="chatChanges" title="Cambios de Git"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-changes"/></svg>Cambios</button>
+                <button class="btn" type="button" data-panel="quotaSheet" title="Cuotas disponibles" aria-label="Cuotas disponibles"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-gauge"/></svg><span>Cuotas</span></button>
+                <button class="btn" type="button" data-panel="chatOptions" title="Opciones del chat" aria-label="Opciones del chat"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-more"/></svg></button>
               </div>
+            </header>
 
-              <div class="fairy-learn-box">
-                <label class="field-label" for="learnTopicInput">Investigar tema</label>
-                <div class="fairy-learn-row">
-                  <input id="learnTopicInput" class="field-input" type="text" placeholder="Ej: Hyprland 0.50">
-                  <button id="learnTopicBtn" class="btn btn-sm btn-primary" type="button">Aprender</button>
-                </div>
-              </div>
-
-              <div class="library-box" id="fairyLibraryBox">
-                <div class="panel-head-row">
-                  <span class="field-label">Biblioteca local (PDF · MD · TXT)</span>
-                  <input id="libraryFileInput" type="file" accept=".pdf,.md,.markdown,.txt,.rst,.py,.qml,.json" multiple hidden>
-                  <button id="libraryUploadBtn" class="btn btn-sm" type="button">+ Subir PDF</button>
-                </div>
-                <div id="libraryDocList" class="library-doc-list"></div>
-              </div>
-
-              <div id="knowledgeList" class="knowledge-list"></div>
-
-              <div class="fairy-brain-foot">
-                <button id="openKnowledgeDocBtn" class="btn btn-sm btn-ghost full-width" type="button">Editar KNOWLEDGE.md</button>
-              </div>
+            <aside id="conversationHistory" class="conversation-history" aria-label="Conversaciones" hidden>
+              <div class="conversation-history-header"><strong>Conversaciones</strong><button id="historyClose" class="btn btn-sm" type="button" aria-label="Cerrar historial">✕</button></div>
+              <button id="historyNew" class="btn btn-primary" type="button">Nuevo chat</button>
+              <div id="conversationHistoryList" aria-live="polite"></div>
             </aside>
+            <div class="chat-feed-wrap">
+              <div id="chatFeed" class="chat-feed" tabindex="0" role="region" aria-label="Historial del chat">
+                <div class="chat-empty-state">
+                  <img src="/static/assets/sekai/eter-orbit.svg" width="34" height="34" alt="">
+                  <h3 class="chat-empty-title">Hola.</h3>
+                </div>
+              </div>
+              <button id="chatJumpBottomBtn" class="chat-jump-btn" type="button" hidden>
+                ↓ Últimos mensajes
+              </button>
+            </div>
+
+            <div id="roundBar" aria-label="Control del plan" role="group" hidden>
+              <div><strong id="roundStatus" role="status"></strong></div>
+              <span id="mobileAuthorization" hidden>
+                <a href="/static/autorizar.html" class="btn btn-sm btn-primary">Autorizar</a>
+              </span>
+              <button type="button" id="inspectGuide" class="btn btn-sm" hidden>Revisar guía</button>
+              <span id="approvalControl" hidden>
+                <button type="button" class="btn btn-sm btn-primary" id="approvePlanBtn" disabled>Aprobar plan</button>
+              </span>
+              <button type="button" class="btn btn-sm btn-ghost" id="cancelPlanBtn" disabled>Cancelar</button>
+            </div>
+            <div id="chatComposerBox" class="chat-composer">
+              <span class="composer-spectrum" aria-hidden="true"></span>
+              <div id="chatImgStrip" class="chat-img-strip" aria-live="polite" hidden></div>
+              <input id="chatFileInput" type="file" multiple hidden>
+              <div class="chat-composer-bar">
+                <button id="chatAttachBtn" class="btn studio-icon-btn" type="button" aria-label="Adjuntar archivos" title="Adjuntar archivos"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-plus"/></svg></button>
+                <textarea id="chatInput" aria-label="Mensaje al líder" class="field-textarea chat-textarea" rows="1" placeholder="Escribe un mensaje…"></textarea>
+                <button id="chatSendBtn" class="btn btn-primary studio-icon-btn" aria-labelledby="chatSendLabel" type="button" disabled>
+                  <span id="chatSendLabel" class="sr-only">Enviar</span>
+                  <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20V4m-6 6 6-6 6 6"/></svg>
+                </button>
+              </div>
+            <div id="composerTools">
+              <button id="chatMode" type="button" aria-label="Modo Agente, cambiar a Chat" aria-pressed="true">Agente</button>
+              <button type="button" class="tool-short" data-tool="skills" aria-label="Skills" title="Skills"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-skill"/></svg><span>Skills</span></button><button type="button" class="tool-short" data-tool="images" aria-label="Referencias" title="Referencias"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-image"/></svg><span>Referencias</span></button><button data-panel="modelSheet" id="composerModel" type="button"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-model"/></svg><span>Modelo</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-down"/></svg></button>
+              <button data-panel="permissionSheet" id="composerPermissions" type="button"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-shield"/></svg><span>Permisos</span></button>
+            </div>
+            </div>
           </div>
         </section>
 
         <!-- View 5: Settings (Segmented: Identity | Themes | Supervisor & MCP | History) -->
         <section id="view-supervisor" class="view-panel" aria-label="Ajustes, identidad, temas e historial">
-          <div class="subtab-bar" role="tablist" aria-label="Secciones de Ajustes">
-            <button class="subtab-btn is-active" data-settings-subtab="identity" type="button">Identidad</button>
-            <button class="subtab-btn" data-settings-subtab="themes" type="button">Temas</button>
-            <button class="subtab-btn" data-settings-subtab="bridge" type="button">Supervisor y MCP</button>
-            <button class="subtab-btn" data-settings-subtab="history" type="button">Historial</button>
+          <div id="settingsMenu" role="group" aria-label="Secciones de Ajustes">
+            <button type="button" data-settings-subtab="remote">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-steps"/></svg>
+              <span><strong>Equipos por SSH</strong><small>Diagnóstico y mantenimiento remoto</small></span><span aria-hidden="true">›</span>
+            </button>
+            <button type="button" data-settings-subtab="mobile">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-shield"/></svg>
+              <span><strong>Acceso móvil</strong><small id="mobileHint">Conexión y autorizaciones</small></span>
+              <span aria-hidden="true">›</span>
+            </button>
+            <button type="button" data-settings-subtab="identity">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-team"/></svg>
+              <span><strong>Identidad</strong><small>Nombre del estudio y alias de las unidades</small></span>
+              <span aria-hidden="true">›</span>
+            </button>
+            <button type="button" data-settings-subtab="themes">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-model"/></svg>
+              <span><strong>Apariencia</strong><small>Tema, colores y forma de los paneles</small></span>
+              <span aria-hidden="true">›</span>
+            </button>
+            <button type="button" data-settings-subtab="bridge">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-steps"/></svg>
+              <span><strong>Supervisor y MCP</strong><small>Conexiones y herramientas</small></span>
+              <span aria-hidden="true">›</span>
+            </button>
+            <button type="button" data-settings-subtab="history">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-clock"/></svg>
+              <span><strong>Historial</strong><small>Misiones y conversaciones anteriores</small></span>
+              <span aria-hidden="true">›</span>
+            </button>
+            <button type="button" data-settings-subtab="project">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-list"/></svg>
+              <span><strong>Proyecto</strong><small>Directorio de trabajo y pruebas automáticas</small></span>
+              <span aria-hidden="true">›</span>
+            </button>
           </div>
+          <button type="button" class="btn" hidden id="settingsBack">‹ Todos los ajustes</button>
+                    <div id="subtab-settings-remote" class="subtab-panel">
+            <div class="panel-box">
+              <h3 class="panel-title">Equipos por SSH</h3>
+              <p class="quiet-meta">Conecta desde esta PC con equipos Linux o Windows que tengas autorización para atender. Windows necesita OpenSSH Server y PowerShell. Linux necesita un servidor SSH.</p>
+              <details>
+                <summary>Agregar equipo</summary>
+                <form id="sshHostForm">
+                  <div class="ssh-grid">
+                    <label>Nombre<input name="name" class="field-input" maxlength="80" placeholder="PC del taller" required></label>
+                    <label>Sistema<select name="system" class="field-select"><option value="linux">Linux</option><option value="windows">Windows</option></select></label>
+                    <label>IP o nombre del equipo<input name="host" class="field-input" maxlength="253" placeholder="pc-taller" required spellcheck="false"></label>
+                    <label>Usuario SSH<input name="user" class="field-input" maxlength="65" placeholder="tecnico" required autocomplete="off"></label>
+                    <label>Puerto<input name="port" class="field-input" type="number" min="1" max="65535" value="22" required></label>
+                    <label>Ruta de clave privada (opcional)<input name="identity" class="field-input" placeholder="~/.ssh/soporte" autocomplete="off" spellcheck="false"></label>
+                  </div>
+                  <p class="quiet-meta">La clave permanece en la PC que ejecuta Swarm. En blanco usa las claves de OpenSSH o ssh-agent.</p>
+                  <div class="ssh-actions"><button type="submit" class="btn btn-primary">Guardar equipo</button></div>
+                </form>
+              </details>
+              <p id="sshEmpty" class="quiet-meta">Todavía no hay equipos registrados.</p>
+              <label>Equipo<select id="sshTarget" class="field-select"><option value="">Selecciona un equipo</option></select></label>
+              <section class="ssh-assistant" aria-labelledby="sshAssistantHeading">
+                <h4 id="sshAssistantHeading">Soporte con minions</h4>
+                <label>Minion<select id="sshAgent" class="field-select"><option value="">Selecciona un minion</option></select></label>
+                <label>¿Qué problema tiene el equipo?<textarea id="sshIssue" class="field-input" rows="3" maxlength="3000" placeholder="Por ejemplo, un servicio dejó de arrancar"></textarea></label>
+                <p class="quiet-meta">El minion recibirá la descripción y la salida del diagnóstico. Su proveedor puede cobrar por el análisis. Las reparaciones requieren tu aprobación.</p>
+                <div class="ssh-actions"><button id="sshAssist" type="button" class="btn btn-primary">Diagnosticar y proponer reparación</button></div>
+              </section>
+              <div class="ssh-actions"><button id="sshDiagnose" type="button" class="btn btn-primary">Revisar diagnóstico</button><button id="sshDelete" type="button" class="btn">Quitar del registro</button></div>
+              <details>
+                <summary>Orden de mantenimiento</summary>
+                <p class="quiet-meta">Escribe una orden de shell para Linux o un script de PowerShell para Windows. Se ejecutará con los permisos del usuario SSH. Incluye solo acciones que quieras realizar en ese equipo. Evita órdenes interactivas y contraseñas.</p>
+                <textarea id="sshScript" class="field-input" rows="5" maxlength="16000" aria-label="Orden para revisar" placeholder="Escribe aquí la orden"></textarea>
+                <div class="ssh-actions"><button id="sshPrepare" type="button" class="btn">Revisar orden</button></div>
+              </details>
+              <section id="sshReview" hidden aria-label="Revisión de operación SSH">
+                <h4 id="sshDestination"></h4>
+                <div id="sshProposal" hidden></div>
+                <p id="sshEffect"></p>
+                <pre id="sshPreview"></pre>
+                <p class="quiet-meta">La revisión vence en cinco minutos y solo puede ejecutarse una vez.</p>
+                <div class="ssh-actions"><button id="sshApprove" type="button" class="btn btn-primary" disabled>Aprobar y ejecutar en este equipo</button></div>
+                <details><summary>Preparar el primer acceso</summary><p class="quiet-meta">Desde una terminal de la PC que ejecuta Swarm, usa este comando para verificar la huella con el dueño del equipo y preparar la autenticación por clave. Después vuelve a revisar la operación.</p><pre id="sshLogin"></pre></details>
+              </section>
+              <p id="sshNotice" role="status" aria-live="polite"></p>
+              <pre id="sshOutput" aria-label="Resultado SSH" tabindex="0"></pre>
+            </div>
+          </div>
+          <div id="subtab-settings-mobile" class="subtab-panel">
+            <div class="panel-box">
+              <h3 class="panel-title">Acceso móvil</h3>
+              <p id="accessDescription"></p>
+              <p class="quiet-meta" role="status" id="approvalDescription"></p>
+              <a href="/static/autorizar.html" id="settingsApproval" hidden class="btn btn-primary">Revisar solicitud</a>
+            </div>
+          </div>
+          <div id="subtab-settings-project" class="subtab-panel">
+            <details class="project-bar" open>
+              <summary class="project-bar-summary">
+                <div class="project-bar-meta">
+                  <span class="project-bar-label">Proyecto</span>
+                  <code id="projectCwdPreview" class="project-bar-path">/home/eter/.config/quickshell</code>
+                </div>
+                <div class="project-bar-actions">
+                  <span class="project-bar-hint">Configurar proyecto</span>
+                </div>
+              </summary>
+              <div class="project-bar-body">
+                <div class="project-bar-grid">
+                  <label class="field">
+                    <span class="field-label">Directorio de trabajo por defecto</span>
+                    <input id="defaultCwdInput" class="field-input" type="text" placeholder="/home/eter/...">
+                  </label>
+                  <label class="field">
+                    <span class="field-label">Quality Gates (separados por <code>;</code>)</span>
+                    <input id="qualityGatesInput" class="field-input" type="text" placeholder="python3 -m py_compile server.py ; .venv/bin/pytest -q">
+                  </label>
+                </div>
+                <div class="project-bar-foot">
+                  <div class="project-bar-foot-left">
+                    <button id="refreshAuthBtn" class="btn btn-sm btn-ghost" type="button">Verificar cuentas</button>
+                  </div>
+                  <button id="saveCwdBtn" class="btn btn-sm btn-primary" type="button">Guardar ajustes</button>
+                </div>
+              </div>
+            </details>
 
+            
+          </div>
           <!-- Subtab 5A: Identity & Custom Names -->
-          <div id="subtab-settings-identity" class="subtab-panel is-visible">
+          <div id="subtab-settings-identity" class="subtab-panel">
             <div class="panel-box cream-panel">
               <div class="panel-head-row">
                 <div>
                   <h3 class="panel-title">Identidad y nombres</h3>
                   <p class="quiet-meta">Personaliza el estudio y cada unidad antes de compartir el proyecto.</p>
                 </div>
-                <button id="saveBrandingBtn" class="btn btn-sm btn-primary" type="button">Guardar nombres</button>
+                <div class="identity-actions"><button type="button" class="btn btn-sm" data-agent-add>+ Agregar agente</button>
+                <button id="saveBrandingBtn" class="btn btn-sm btn-primary" type="button">Guardar nombres</button></div>
               </div>
               <div class="theme-studio-grid">
                 <label class="field">
@@ -568,7 +553,7 @@
                 </label>
                 <label class="field">
                   <span class="field-label">Subtítulo</span>
-                  <input id="brandAppSub" class="field-input" type="text" placeholder="5 Cloud · 1 Local">
+                  <input id="brandAppSub" class="field-input" type="text" placeholder="5 Codex · Go · 1 Local">
                 </label>
                 <label class="field">
                   <span class="field-label">Tu nombre en chat</span>
@@ -592,6 +577,17 @@
             <div class="panel-box cream-panel">
               <div class="panel-head-row">
                 <h3 class="panel-title">Estudio de temas</h3>
+                <label class="field">
+          <span class="field-label">Tema</span>
+          <select id="themeSelect" class="field-select" aria-label="Seleccionar tema visual">
+            <option value="ios-liquid-glass">iOS 27 · Liquid Glass</option>
+            <option value="sekai-eter">Sekai de Eter</option>
+            <option value="sekaipop-zzz">SekaiPop × ZZZ</option>
+            <option value="astral-hsr">Astral Express · HSR</option>
+            <option value="new-eridu">New Eridu · ZZZ</option>
+            <option value="eter-sync">.eter Wallpaper Sync</option>
+          </select>
+        </label>
                 <div class="inline-actions">
                   <button id="exportThemeBtn" class="btn btn-sm" type="button">Exportar JSON</button>
                   <button id="importThemeBtn" class="btn btn-sm" type="button">Importar JSON</button>
@@ -628,11 +624,11 @@
           <div id="subtab-settings-bridge" class="subtab-panel">
             <div class="panel-box">
               <h3 class="panel-title">Puente Supervisor (UNIT-00 · MCP)</h3>
-              <pre class="code-block">MCP Global: ~/.gemini/config/mcp_config.json (servidor: eter-swarm · 11 herramientas)
-CLI:        eter-swarm inbox --pending | eter-swarm reply "Respuesta al chat" --rule</pre>
+              <pre class="code-block">MCP · ~/.gemini/config/mcp_config.json
+La aprobación de planes se realiza en el chat del líder.</pre>
               <div class="bridge-key-row">
                 <label class="field bridge-key-field">
-                  <span class="field-label">GEMINI_API_KEY opcional (respuestas 24/7 sin cambiar de ventana)</span>
+                  <span class="field-label">GEMINI_API_KEY opcional</span>
                   <input id="geminiApiKeyInput" class="field-input" type="password" placeholder="AIza... (opcional)">
                 </label>
                 <label class="field bridge-model-field">
@@ -652,8 +648,6 @@ CLI:        eter-swarm inbox --pending | eter-swarm reply "Respuesta al chat" --
 eter-swarm open                                      # Abre Mission Control en Zen
 eter-swarm status                                    # Estado JSON de las unidades
 eter-swarm login 1                                   # Inicia sesión OAuth en Slot 1..5
-eter-swarm dispatch --slot 1 --cwd ~/proyecto "prompt"
-eter-swarm broadcast --slots 1,3,5 --worktree --cwd ~/proyecto "prompt"
 eter-swarm diff 3                                    # Ver git diff del worktree
 eter-swarm stop --all                                # Detener todas las unidades</pre>
             </div>
@@ -665,12 +659,60 @@ eter-swarm stop --all                                # Detener todas las unidade
               <h3 class="panel-title">Historial de misiones</h3>
               <div id="historyList" class="history-list"></div>
             </div>
+            <details class="panel-box">
+              <summary class="panel-title">Chat anterior del proyecto · Solo lectura</summary>
+              <div id="chatArchive" class="history-list"></div>
+            </details>
           </div>
         </section>
       </main>
+      <nav class="work-tabs" aria-label="Accesos rápidos">
+        <button type="button" id="quickChat"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-chat"/></svg>Chat</button>
+        <button type="button" id="showPlanBtn"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-board"/></svg>Misiones</button>
+        <button type="button" id="showProgressBtn"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-team"/></svg>Agentes</button>
+        <button type="button" class="section-quick" data-section="docs"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#wi-memory"/></svg>Memoria</button>
+        <button type="button" class="section-quick" data-section="supervisor"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#wi-model"/></svg>Ajustes</button>
+      </nav>
     </div>
   </div>
 
+  <dialog id="accountDialog" aria-labelledby="accountHeading">
+    <form id="accountForm" autocomplete="off">
+      <header><h3 id="accountHeading">Agregar agente</h3><button type="button" class="btn btn-sm" data-dismiss aria-label="Cerrar">×</button></header>
+      <div id="accountIdentity" class="account-fields">
+        <label>Nombre<input class="field-input" name="name" placeholder="Ej. Atlas" maxlength="80" required></label>
+        <label>Alias<input class="field-input" name="handle" placeholder="@atlas" maxlength="65" required pattern="@?[A-Za-z0-9_\-]{1,64}"></label>
+        <label class="wide">Rol<input class="field-input" name="role" placeholder="Ej. Investigación y análisis" maxlength="140" required></label>
+      </div>
+      <div class="account-fields">
+        <label>Tipo de cuenta<select class="field-select" name="kind"><option value="cli">CLI</option><option value="api">API</option><option value="local">Servidor local</option></select></label>
+        <label>Proveedor<select class="field-select" name="connector"></select></label>
+        <label class="wide"><span id="modelCaption">Modelo</span><input class="field-input" name="model" maxlength="160" spellcheck="false"></label>
+        <label class="wide" id="agentSecret">Clave API<input class="field-input" name="key" type="password" maxlength="2048" autocomplete="new-password"></label>
+      </div>
+      <p id="agentHint"></p>
+      <label class="agent-missions"><input name="missions" type="checkbox"> Participar en misiones de otros agentes</label>
+      <p class="agent-scope">Siempre puedes elegirlo como líder en un proyecto. Si la activas, Swarm comprobará la conexión y podrá enviar tareas y datos del proyecto a este proveedor. Puede haber cargos.</p>
+      <label id="agentActive"><input name="enabled" type="checkbox" checked> Agente activo</label>
+      <div class="account-actions" id="agentChecks">
+        <button type="button" class="btn btn-sm" id="agentLogin">Iniciar sesión</button>
+        <button type="button" class="btn btn-sm" id="agentVerify">Verificar conexión</button>
+      </div>
+      <p id="agentMessage" role="status" aria-live="polite"></p>
+      <footer><button type="button" class="btn btn-sm" data-dismiss>Cancelar</button><button type="submit" class="btn btn-primary" id="accountSave">Agregar agente</button></footer>
+    </form>
+  </dialog>
+  <dialog id="minionPanel" aria-labelledby="minionTitle">
+    <header><div id="minionBadge"></div><div><h2 id="minionTitle"></h2><span id="minionRole"></span></div>
+      <button type="button" data-m-action="close" aria-label="Cerrar"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-cross"/></svg></button>
+    </header>
+    <nav aria-label="Conversaciones y rutinas">
+      <button type="button" data-m-action="chats">Chats</button>
+      <button type="button" data-m-action="routines">Rutinas</button>
+      <button type="button" data-m-action="detail">Ver ficha</button>
+    </nav>
+    <section id="minionBody"></section><p id="minionNotice" role="status" hidden></p>
+  </dialog>
   <dialog id="newProjectDialog" class="new-project-dialog" aria-labelledby="newProjectDialogTitle">
     <form id="newProjectForm" method="dialog" class="dialog-stack">
       <div class="panel-head-row">
@@ -719,7 +761,97 @@ eter-swarm stop --all                                # Detener todas las unidade
     </form>
   </dialog>
 
+  <dialog id="tuningSheet" class="work-sheet" aria-labelledby="tuneTitle">
+    <header><h2 id="tuneTitle">Modelo y esfuerzo</h2><button type="button" data-dismiss aria-label="Cerrar"><svg class="icon" aria-hidden="true"><use href="#wi-cross"/></svg></button></header>
+    <div class="sheet-body">
+      <label>Agente<select class="field-select" id="tuneAgent"></select></label>
+      <label>Modelo<select class="field-select" id="tuneModel"></select></label>
+      <div><span id="effortTitle">Esfuerzo</span>
+        <div id="tuneLevels" role="group" aria-labelledby="effortTitle"></div>
+      </div>
+      <p id="tuneNote" role="status"></p>
+      <button type="button" class="btn" id="retryTuning" hidden>Reintentar</button>
+      <button type="button" class="btn btn-primary" id="applyTuning">Aplicar al chat</button>
+    </div>
+  </dialog>
+  <dialog id="agentChooser" class="work-sheet" aria-labelledby="agentChooserTitle">
+    <header><h2 id="agentChooserTitle">Elegir agente</h2><button data-dismiss type="button" aria-label="Cerrar"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-cross"/></svg></button></header>
+    <section><p id="agentChooserHint"></p><div id="agentChoices"></div>
+    <button type="button" id="claudeLink">Conectar cuenta de Claude</button><p id="claudeNote" role="status"></p>
+    <button type="button" id="modelConfigure" data-panel="modelSheet">Modelo y esfuerzo</button></section>
+  </dialog>
+  <dialog id="chatOptions" class="work-sheet work-menu" aria-label="Opciones del chat">
+    <label class="action-search" tabindex="-1" autofocus><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-find"/></svg><input type="search" id="actionFilter" placeholder="Buscar acciones" autocomplete="off" aria-label="Buscar acciones"><kbd>Esc</kbd></label>
+    <div class="action-group">Crear y explorar</div><button type="button" class="studio-link" data-tool="skills" aria-label="Skills" title="Skills"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-skill"/></svg><span>Skills</span></button><button type="button" class="studio-link" data-tool="images" aria-label="Referencias" title="Referencias"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-image"/></svg><span>Referencias</span></button>
+    <button type="button" id="openOdyssey" aria-haspopup="dialog"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-list"/></svg>Hilos y herramientas</button>
+    <div class="action-group">Equipo y proyecto</div>
+    <button type="button" data-panel="modelSheet"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-model"/></svg>Modelo y esfuerzo</button>
+    <button type="button" id="resumeMission" hidden><svg class="icon" aria-hidden="true"><use href="#wi-steps"/></svg>Reanudar misión</button>
+    <button type="button" id="rollbackMission" hidden><svg class="icon" aria-hidden="true"><use href="#wi-clock"/></svg>Revertir última misión</button>
+    <button type="button" id="globalModels" data-panel="modelSheet"><svg class="icon" aria-hidden="true"><use href="#wi-model"/></svg>Modelos globales del equipo</button>
+    <button type="button" data-panel="permissionSheet"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-shield"/></svg>Permisos del plan</button>
+    <button type="button" data-panel="quotaSheet"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-gauge"/></svg>Cuotas</button>
+    <button type="button" data-destination="changes"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-changes"/></svg>Cambios de Git</button>
+    <button type="button" data-destination="docs"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-memory"/></svg>Memoria</button>
+    <button type="button" data-destination="supervisor"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-list"/></svg>Ajustes</button>
+    <p id="actionEmpty" hidden>No hay resultados.</p>
+    <button type="button" id="clearChatBtn" disabled class="work-danger"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-cross"/></svg>Archivar chat</button>
+  </dialog>
+  <dialog id="modelSheet" class="work-sheet" aria-labelledby="modelTitle">
+    <header><h2 id="modelTitle">Agentes y modelos</h2><button type="button" data-dismiss aria-label="Cerrar"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-cross"/></svg></button></header>
+    <div class="sheet-body">
+      <p>Elige la unidad que quieres configurar. El líder sigue coordinando el chat.</p>
+      <div id="agentPicker" role="group" aria-label="Unidad"></div>
+      <label class="model-row">Modelo<select id="chosenModel" class="field-select"></select></label>
+      <p id="modelNote"></p><p id="pickerWarning" role="status"></p>
+      <button type="button" class="btn btn-primary" id="applyModel">Guardar modelo</button>
+    </div>
+  </dialog>
+  <dialog id="permissionSheet" class="work-sheet" aria-labelledby="permTitle">
+    <header><h2 id="permTitle">Permisos del plan</h2><button type="button" data-dismiss aria-label="Cerrar"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-cross"/></svg></button></header>
+    <div class="sheet-body">
+      <p>Se aplican a los Workers cuando apruebas esta versión del plan.</p>
+      <div class="studio-permissions">
+        <label class="chat-write-toggle"><span id="chatAllowWriteLabel">Escritura</span><input id="chatAllowWriteChk" type="checkbox" role="switch" checked aria-label="Permitir escritura"></label>
+        <label class="chat-write-toggle"><span>Red</span><input id="chatNetworkChk" type="checkbox" role="switch"></label>
+        <label class="chat-write-toggle"><span>Administrador</span><input id="chatAdminChk" type="checkbox" role="switch"></label>
+      </div>
+      <p>Todos los Workers con escritura pueden solicitar órdenes como <strong>root</strong>. Para programas del sistema, aprueba el plan en el móvil y revisa cada orden en <strong>Autorizar</strong>. Tienes 5 minutos por orden. Nunca pongas claves en el chat.</p>
+      <p>La red permite a los Workers con terminal instalar dependencias y comprobar servicios. Requiere escritura.</p>
+      <button type="button" class="btn btn-primary" data-dismiss>Listo</button>
+    </div>
+  </dialog>
+  <dialog id="quotaSheet" class="work-sheet" aria-labelledby="quotaTitle">
+    <header><h2 id="quotaTitle">Cuotas disponibles</h2><button type="button" data-dismiss aria-label="Cerrar"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-cross"/></svg></button></header>
+    <div class="sheet-body"><details id="taskPerformance" class="score-report">
+        <summary>Rendimiento por agente</summary>
+        <p class="quiet-meta">Últimas 400 tareas del proyecto. Los resultados corresponden a la validación conjunta de cada entrega. Los tokens son los reportados por cada proveedor.</p>
+        <div id="agentResults" role="status"></div>
+      </details><div id="quotaList"></div><button type="button" data-destination="quotas" class="btn">Ver cuotas y modelos</button></div>
+  </dialog>
+
+  <dialog class="work-sheet plus-panel" id="plusPanel" aria-labelledby="plusTitle">
+    <header><h2 id="plusTitle">Skills</h2><button type="button" data-dismiss aria-label="Cerrar"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-cross"/></svg></button></header>
+    <div class="plus-content"></div>
+    <p id="plusStatus" role="status" hidden></p>
+  </dialog>
+  <dialog id="pictureBox" aria-label="Visor de imágenes">
+    <header><span id="pictureTitle"></span><button type="button" aria-label="Cerrar imagen" id="pictureClose"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wi-cross"/></svg></button></header>
+    <div id="pictureStage"><img id="picture" alt=""></div>
+    <footer>
+      <button id="picturePrev" type="button" aria-label="Anterior">‹</button>
+      <a id="pictureSave" download>Descargar</a>
+      <button id="pictureUse" type="button">Usar en chat</button>
+      <button id="pictureNext" type="button" aria-label="Siguiente">›</button>
+    </footer>
+  </dialog>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script src="/static/app.js?v=4.5"></script>
+  <script src="/static/workbench.js?v=28"></script>
+  <script src="/static/odyssey.js?v=5"></script>
+  <script src="/static/studio-plus.js?v=25"></script>
+  <script src="/static/minions.js?v=1"></script>
+  <script src="/static/accounts.js?v=2"></script>
+  <script src="/static/app.js?v=36"></script>
+  <script src="/static/remote.js?v=2"></script>
 </body>
 </html>

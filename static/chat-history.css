@@ -1,0 +1,9 @@
+.conversation-history[hidden] { display: none; }
+.conversation-history { position: absolute; z-index: 40; top: 65px; left: 12px; width: min(320px, calc(100vw - 24px)); max-height: min(70vh, 620px); overflow: auto; padding: 16px; border: 1px solid var(--border, #46505d); border-radius: 16px; background: var(--bg-panel, #202631); color: var(--text, #eee); box-shadow: 0 12px 35px #0007; }
+.conversation-history-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+#historyNew { width: 100%; margin-bottom: 12px; }
+#conversationHistoryList { display: grid; gap: 6px; font-size: 13px; }
+.conversation-history-item { display: grid; gap: 4px; width: 100%; padding: 10px; text-align: left; color: inherit; background: transparent; border: 1px solid transparent; border-radius: 10px; cursor: pointer; }
+.conversation-history-item:hover, .conversation-history-item:focus-visible { background: #ffffff12; }
+.conversation-history-item[aria-current="true"] { border-color: var(--accent, #a8a1ff); background: #ffffff18; }
+.conversation-history-item span { opacity: .7; font-size: 12px; }

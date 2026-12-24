@@ -1,41 +1,64 @@
 #!/usr/bin/env python3
-"""
-.eter Swarm — Phase 1 (MVP Pro + UNIT-06 Fairy Local).
-5 isolated Cloud Codex slots + 1 local Ollama slot (RTX 3050 · $0 · VRAM guard),
-complete Git worktree integration (untracked + commits + conflict pre-check),
-SQLite-persisted pipelines with real QA verdict & auto-repair loop, Quality Gates,
-and quota/429 auto-failover.
-"""
+""".eter Swarm — Studio, hierarchical approval controller and local project services."""
 from __future__ import annotations
 
 import asyncio
 import base64
+import fcntl
+import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
+import sqlite3
 import subprocess
+import threading
 import time
 import uuid
+from collections import deque
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from functools import lru_cache, wraps
+from inspect import signature
+from io import StringIO
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any, Literal
+from urllib.parse import quote, unquote
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+import attachments
+import chat_access
+import chat_media
+import chat_recovery
 import cognitive_ops
 import db
 import docs_ops
+import fairy_control
+import fairy_expression
+import fairy_rounds
 import git_ops
+import hierarchy
+import hierarchy_provider
+import minion_routines
+import agent_registry
+import remote_service
+import mobile_approval
+import odyssey_api
+import odyssey_store
 import ollama_ops
 import opencode_ops
 import pdf_ops
 import preview_ops
+import studio_references
+import studio_skills
+import swarm_browser
 import web_ops
+import worker_tools
 
 ANTIGRAVITY_MCP_CONFIG = Path.home() / ".gemini" / "config" / "mcp_config.json"
 
@@ -51,6 +74,21 @@ ETER_THEME_FILE = Path.home() / ".config" / "eter" / "theme.json"
 GLOBAL_CODEX_MODELS = Path.home() / ".codex" / "models_cache.json"
 CODEX_BIN = shutil.which("codex") or str(Path.home() / ".local" / "bin" / "codex")
 NOTIFY_BIN = shutil.which("notify-send")
+RECIPE_WORKER_LOCK = Path("/tmp/whatsapp-recetas-busy.lock")
+
+
+def is_recipe_worker_busy() -> bool:
+    """Keep recipe units reserved while the lock's owner is alive."""
+    try:
+        pid = RECIPE_WORKER_LOCK.read_text().strip()
+        if pid.isascii() and pid.isdecimal() and Path(f"/proc/{pid}").exists():
+            return True
+        # Avoid removing a lock that another worker replaced while we checked.
+        if RECIPE_WORKER_LOCK.read_text().strip() == pid:
+            RECIPE_WORKER_LOCK.unlink(missing_ok=True)
+    except OSError:
+        pass
+    return False
 
 VALID_EFFORTS = ("low", "medium", "high", "xhigh", "max", "ultra", "persistent")
 
@@ -158,57 +196,138 @@ DEFAULT_BRANDING = {
     "supervisor_handle": "antigravity",
 }
 _QUOTA_CACHE: dict[int, tuple[float, dict[str, Any]]] = {}
+# Only dashboard refreshes can reuse a directory scan. Routing always checks disk.
+_QUOTA_SCANS: dict[int, tuple[Path, float]] = {}
 
 
-def read_slot_quota(slot_cfg: dict[str, Any], opencode_budget_usd: float = 60.0) -> dict[str, Any]:
+def unit_access(slot: dict[str, Any]) -> dict[str, Any]:
+    """Worker capabilities as enforced by hierarchy_provider.slot_turn.
+
+    Write and network are only granted when the approved mission requests them.
+    """
+    provider = slot.get("provider")
+    write = slot.get("sandbox") == "workspace-write"
+    if provider == "codex":
+        # Codex workers keep their shell; network requires a writable sandbox.
+        return {"write": write, "network": write, "terminal": True, "per_mission": True}
+    if provider == "opencode":
+        # The bubblewrap terminal exists only for writable workers; network is its flag.
+        terminal = write and hierarchy_provider.oc_terminal_available()
+        return {"write": write, "network": terminal, "terminal": terminal, "per_mission": True}
+    # Fairy Local uses its own read-only / safe-test tools, not a project terminal.
+    return {"write": False, "network": None, "terminal": False, "per_mission": False}
+
+
+def _apply_quota_resets(raw_result: dict[str, Any], now: float | None = None) -> dict[str, Any]:
+    """Apply elapsed reset windows without changing the cached session reading."""
+    result = raw_result.copy()
+    if not result.get("available"):
+        return result
+    if now is None:
+        now = time.time()
+    for window in ("primary", "secondary"):
+        resets_at = result.get(f"{window}_resets_at")
+        if resets_at is not None and now >= resets_at:
+            result[f"{window}_used"] = 0.0
+            result[f"{window}_free"] = 100.0
+    if result["primary_free"] == 100.0:
+        result.pop("primary_reset_pending", None)
+    p_free = result["primary_free"]
+    s_free = result["secondary_free"]
+    result["label"] = f"5h: {round(p_free)}% · 7d: {round(s_free)}%"
+    return result
+
+
+def _recent_quota_lines(path: Path):
+    """Read JSONL backwards in blocks, stopping at the latest usable quota."""
+    with path.open("rb") as stream:
+        pos = stream.seek(0, os.SEEK_END)
+        partial = b""
+        while pos:
+            size = min(pos, 65536)
+            pos -= size
+            stream.seek(pos)
+            lines = (stream.read(size) + partial).split(b"\n")
+            partial = lines[0]
+            for line in reversed(lines[1:]):
+                if b'"rate_limits"' in line:
+                    yield line
+        if b'"rate_limits"' in partial:
+            yield partial
+
+
+def read_slot_quota(
+    slot_cfg: dict[str, Any], opencode_budget_usd: float = 60.0, *,
+    dashboard: bool = False, opencode_usage: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Read real 5h/7d rate-limit quota remaining from Codex sessions or OpenCode Go DB (0 tokens, cached)."""
     if slot_cfg.get("provider") == "ollama":
         return {"available": True, "unlimited": True, "primary_free": 100.0, "secondary_free": 100.0, "label": "∞ Local ($0)"}
     if slot_cfg.get("provider") == "opencode":
-        usage = opencode_ops.read_opencode_go_usage(monthly_budget_usd=opencode_budget_usd)
+        usage = opencode_usage
+        if usage is None:
+            usage = opencode_ops.read_opencode_go_usage(monthly_budget_usd=opencode_budget_usd)
         tot = usage["totals"]
         p_free = float(tot["free_5h_pct"])
         s_free = float(tot["free_7d_pct"])
         return {
-            "available": True,
+            "available": bool(usage.get("readable", usage.get("db_found", False))),
             "unlimited": False,
             "plan": "opencode-go",
             "primary_free": p_free,
             "secondary_free": s_free,
             "monthly_free": float(tot["free_30d_pct"]),
             "cost_30d": tot["cost_30d"],
-            "label": f"Go · 5h: {int(round(p_free))}% · 7d: {int(round(s_free))}%",
+            "label": f"Go · 5h: {round(p_free)}% · 7d: {round(s_free)}%",
         }
 
     sid = int(slot_cfg["id"])
     pdir = profile_dir(sid)
-    jfiles = sorted(pdir.glob("sessions/**/*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
-    if not jfiles:
-        return {"available": False, "unlimited": False, "label": "Sin lecturas aún"}
-
-    latest = jfiles[0]
-    try:
-        mtime = latest.stat().st_mtime
-    except OSError:
-        return {"available": False, "unlimited": False, "label": "Sin lecturas aún"}
-
+    verified = fairy_control.live_quota(pdir)
+    if verified:
+        return _apply_quota_resets(verified)
     cached = _QUOTA_CACHE.get(sid)
+    scan = _QUOTA_SCANS.get(sid)
+    now = time.monotonic()
+    if dashboard and cached and scan and scan[0] == pdir and now - scan[1] < 2:
+        return _apply_quota_resets(cached[1])
+    if scan and scan[0] != pdir:
+        cached = None
+    _QUOTA_SCANS[sid] = (pdir, now)
+    sessions = []
+    for path in pdir.glob("sessions/**/*.jsonl"):
+        try:
+            sessions.append((path.stat().st_mtime, path))
+        except OSError:  # A session may rotate between directory listing and stat.
+            continue
+    if not sessions:
+        empty = {"available": False, "unlimited": False, "label": "Sin lecturas aún"}
+        _QUOTA_CACHE[sid] = (-1.0, empty)
+        return empty.copy()
+    sessions.sort(reverse=True)
+    mtime = sessions[0][0]
+
     if cached and cached[0] == mtime:
-        return cached[1]
+        return _apply_quota_resets(cached[1])
 
     result: dict[str, Any] = {"available": False, "unlimited": False, "label": "Sin lecturas aún"}
-    for jf in jfiles[:3]:
+    for _, jf in sessions[:3]:
         try:
-            lines = jf.read_text(encoding="utf-8", errors="replace").splitlines()
-            for ln in reversed(lines):
-                if "rate_limits" not in ln:
+            for line in _recent_quota_lines(jf):
+                try:
+                    obj = json.loads(line)
+                except ValueError:  # Ignore the writer's unfinished last record.
                     continue
-                obj = json.loads(ln)
-                rl = (obj.get("payload") or {}).get("rate_limits") or obj.get("rate_limits")
+                if not isinstance(obj, dict):
+                    continue
+                payload = obj.get("payload")
+                rl = (payload.get("rate_limits") if isinstance(payload, dict) else None) or obj.get("rate_limits")
                 if not rl:
                     continue
                 p_used = (rl.get("primary") or {}).get("used_percent")
                 s_used = (rl.get("secondary") or {}).get("used_percent")
+                p_reset = (rl.get("primary") or {}).get("resets_at")
+                s_reset = (rl.get("secondary") or {}).get("resets_at")
                 if p_used is not None:
                     p_free = max(0.0, round(100.0 - float(p_used), 1))
                     s_free = max(0.0, round(100.0 - float(s_used or 0.0), 1))
@@ -219,15 +338,17 @@ def read_slot_quota(slot_cfg: dict[str, Any], opencode_budget_usd: float = 60.0)
                         "primary_free": p_free,
                         "secondary_used": round(float(s_used or 0.0), 1),
                         "secondary_free": s_free,
-                        "label": f"5h: {int(round(p_free))}% · 7d: {int(round(s_free))}%",
+                        "primary_resets_at": float(p_reset) if p_reset is not None else None,
+                        "secondary_resets_at": float(s_reset) if s_reset is not None else None,
+                        "label": f"5h: {round(p_free)}% · 7d: {round(s_free)}%",
                     }
                     break
             if result.get("available"):
                 break
-        except Exception:
+        except (OSError, ValueError, AttributeError, TypeError, OverflowError):
             continue
     _QUOTA_CACHE[sid] = (mtime, result)
-    return result
+    return _apply_quota_resets(result)
 
 
 def ensure_dirs() -> None:
@@ -261,10 +382,6 @@ def load_config() -> dict[str, Any]:
                     if "handle" not in s or not str(s.get("handle") or "").strip():
                         s["handle"] = HANDLE_DEFAULTS.get(s.get("id"), f"unit{s.get('id')}")
                         changed = True
-                # Automatically migrate existing configs to include UNIT-06 Fairy Local & UNIT-07 OpenCode Go
-                if 6 not in existing_ids:
-                    data["slots"].append({**DEFAULT_SLOTS[5], "handle": HANDLE_DEFAULTS[6]})
-                    changed = True
                 if 7 not in existing_ids:
                     data["slots"].append({**DEFAULT_SLOTS[6], "handle": HANDLE_DEFAULTS[7]})
                     changed = True
@@ -297,7 +414,7 @@ def load_config() -> dict[str, Any]:
         "active_project_id": db.DEFAULT_PROJECT_ID,
         "default_cwd": str(APP_DIR),
         "quality_gates": [],
-        "slots": [{**s, "handle": HANDLE_DEFAULTS.get(s["id"], f"unit{s['id']}")} for s in DEFAULT_SLOTS],
+        "slots": [{**s, "handle": HANDLE_DEFAULTS.get(s["id"], f"unit{s['id']}")} for s in DEFAULT_SLOTS if s["id"] != 6],
     }
     save_config(cfg)
     return cfg
@@ -316,6 +433,35 @@ def profile_dir(slot_id: int) -> Path:
     return d
 
 
+def codex_command(
+    config: dict[str, Any], project_id: str, cwd: Path, sandbox: str, output: Path,
+    model: str, effort: str, images: list[str], resume_tid: str | None, is_ollama: bool,
+) -> list[str]:
+    # -C and -s belong to exec, including when it has a resume subcommand.
+    cmd = [CODEX_BIN, "exec", "-C", str(cwd), "-s", sandbox]
+    if resume_tid:
+        cmd.append("resume")
+    cmd.extend(["--json", "--skip-git-repo-check", "-o", str(output)])
+    # Only opt in for the configured project AND its exact canonical workspace.
+    # A different dispatch directory must not inherit access from the active project.
+    allowed = config.get("codex_network_projects")
+    if (sandbox == "workspace-write" and not is_ollama and isinstance(allowed, dict)
+            and allowed.get(project_id) == str(cwd.resolve())):
+        cmd.extend(["-c", "sandbox_workspace_write.network_access=true"])
+    if is_ollama and not resume_tid:
+        cmd.extend(["--oss", "--local-provider", "ollama"])
+    if model:
+        cmd.extend(["-m", model])
+    if not is_ollama and effort in VALID_EFFORTS:
+        cmd.extend(["-c", f'model_reasoning_effort="{effort}"'])
+    for img in images:
+        cmd.extend(["-i", img])
+    if resume_tid:
+        cmd.append(resume_tid)
+    cmd.append("-")
+    return cmd
+
+
 def send_desktop_notify(title: str, body: str, urgency: str = "normal") -> None:
     if not NOTIFY_BIN:
         return
@@ -329,9 +475,16 @@ def send_desktop_notify(title: str, body: str, urgency: str = "normal") -> None:
         pass
 
 
+@lru_cache(maxsize=16)
+def _codex_model_entries(path: Path, mtime_ns: int, size: int) -> list:
+    """Cache only model metadata files. New contents invalidate the entry."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return data.get("models", []) if isinstance(data, dict) else data
+
+
 def read_slot_models(slot_cfg: dict[str, Any]) -> list[dict[str, Any]]:
     if slot_cfg.get("provider") == "ollama":
-        models = ollama_ops.list_ollama_models()
+        models = ollama_ops.cached_ollama_models()
         return models or [
             {
                 "slug": "fairy-eter:latest",
@@ -343,7 +496,7 @@ def read_slot_models(slot_cfg: dict[str, Any]) -> list[dict[str, Any]]:
             }
         ]
     if slot_cfg.get("provider") == "opencode":
-        models = opencode_ops.list_opencode_models()
+        models = opencode_ops.cached_opencode_models()
         return models or [
             {
                 "slug": "opencode-go/deepseek-v4-pro",
@@ -363,9 +516,8 @@ def read_slot_models(slot_cfg: dict[str, Any]) -> list[dict[str, Any]]:
         if not path.exists():
             continue
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            raw_models = data.get("models", []) if isinstance(data, dict) else data
-            for m in raw_models:
+            stat = path.stat()
+            for m in _codex_model_entries(path, stat.st_mtime_ns, stat.st_size):
                 if not isinstance(m, dict) or m.get("visibility") == "hide":
                     continue
                 slug = m.get("slug") or m.get("id")
@@ -381,6 +533,7 @@ def read_slot_models(slot_cfg: dict[str, Any]) -> list[dict[str, Any]]:
                     "description": (m.get("description") or "").strip(),
                     "context_window": m.get("context_window") or 0,
                     "default_effort": m.get("default_reasoning_level") or "medium",
+                    **({"input_modalities":m["input_modalities"]} if m.get("input_modalities") else {}),
                     "efforts": efforts or ["low", "medium", "high"],
                 }
                 order.append(slug)
@@ -492,9 +645,9 @@ def supervisor_recommend(
         ladder = ladders.get(effective_kind, ladders["coding"])
         chosen_slug = next((s for s in ladder if s in by_slug), slugs[0])
         chosen_effort = effort_map.get(effective_kind, "medium")
-        if is_deep and effective_kind in ("architecture", "audit") and "xhigh" in by_slug[chosen_slug]["efforts"]:
-            if any(k in low_prompt for k in ("crítico", "integral", "exhaustivo")):
-                chosen_effort = "xhigh"
+        if (is_deep and effective_kind in ("architecture", "audit") and "xhigh" in by_slug[chosen_slug]["efforts"]
+                and any(k in low_prompt for k in ("crítico", "integral", "exhaustivo"))):
+            chosen_effort = "xhigh"
         reason = reason_map.get(effective_kind, reason_map["coding"])
 
     model_info = by_slug[chosen_slug]
@@ -547,8 +700,9 @@ def run_quality_gates(cwd: Path, commands: list[str]) -> list[dict[str, Any]]:
         t0 = time.time()
         try:
             res = subprocess.run(
-                ["bash", "-lc", cmd],
+                ["bash", "-c", cmd], check=False,
                 cwd=str(cwd),
+                env=worker_tools.environment(cwd),
                 capture_output=True,
                 text=True,
                 timeout=90,
@@ -562,7 +716,7 @@ def run_quality_gates(cwd: Path, commands: list[str]) -> list[dict[str, Any]]:
                     "output": ((res.stdout or "") + "\n" + (res.stderr or "")).strip()[-1500:],
                 }
             )
-        except Exception as exc:
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
             results.append(
                 {
                     "command": cmd,
@@ -587,7 +741,7 @@ def check_slot_auth(slot_cfg: dict[str, Any]) -> dict[str, Any]:
     if not Path(CODEX_BIN).exists():
         return {"logged_in": False, "detail": "codex CLI no encontrado"}
     try:
-        res = subprocess.run([CODEX_BIN, "login", "status"], env=env, capture_output=True, text=True, timeout=4)
+        res = subprocess.run([CODEX_BIN, "login", "status"], check=False, env=env, capture_output=True, text=True, timeout=4)
         out = (res.stdout + " " + res.stderr).strip()
         low = out.lower()
         logged_in = res.returncode == 0 and ("logged in" in low or "authenticated" in low)
@@ -604,6 +758,9 @@ class SlotRuntime:
     mission_id: str | None = None
     kanban_id: str | None = None
     thread_id: str | None = None
+    project_id: str | None = None
+    thread_invalidated: bool = False
+    chat_thread_id: str | None = None
     prompt: str = ""
     cwd: str = ""
     active_model: str = ""
@@ -624,10 +781,25 @@ class SlotRuntime:
     web_sources: list[dict[str, str]] = field(default_factory=list)
     learned_entry_id: str = ""
     cognitive_mode: str = ""
-    events: list[dict[str, Any]] = field(default_factory=list)
+    events: deque[dict[str, Any]] = field(default_factory=lambda: deque(maxlen=120))
+    _stream_prefix: StringIO = field(default_factory=StringIO, repr=False)
     process: asyncio.subprocess.Process | None = None
+    task: asyncio.Task | None = field(default=None, repr=False)
+    last_activity: float = field(default_factory=time.monotonic)
     done_event: asyncio.Event | None = None
     auth: dict[str, Any] = field(default_factory=lambda: {"logged_in": False, "detail": "Verificando..."})
+
+    def record_event(self, event: dict[str, Any]) -> None:
+        self.last_activity = time.monotonic()
+        # Keep the active answer recoverable across snapshots even after log rotation.
+        if len(self.events) == self.events.maxlen and self.status == "running":
+            oldest = self.events[0]
+            if oldest.get("kind") == "assistant":
+                self._stream_prefix.write(oldest.get("text") or "")
+        text = event.get("text") or ""
+        if event.get("kind") != "assistant" and len(text) > 4096:
+            event["text"] = text[:3072] + " … " + text[-1021:]
+        self.events.append(event)
 
     def in_cooldown(self) -> bool:
         return self.cooldown_until > time.time()
@@ -640,6 +812,7 @@ class SlotRuntime:
             "mission_id": self.mission_id,
             "kanban_id": self.kanban_id,
             "thread_id": self.thread_id,
+            "project_id": self.project_id,
             "prompt": self.prompt,
             "cwd": self.cwd,
             "active_model": self.active_model,
@@ -660,9 +833,131 @@ class SlotRuntime:
             "web_sources": self.web_sources,
             "learned_entry_id": self.learned_entry_id,
             "cognitive_mode": self.cognitive_mode,
-            "events": self.events[-120:],
+            "events": list(self.events) if self.status == "running" else [
+                {**event, "text": event["text"][:4095] + "…"}
+                if len(event.get("text") or "") > 4096 else event for event in self.events
+            ],
+            "stream_prefix": self._stream_prefix.getvalue() if self.status == "running" else "",
             "auth": self.auth,
         }
+
+
+# Silence, not elapsed run time, determines when the watchdog fires.
+IDLE_TIMEOUT = 30 * 60
+
+
+async def _terminate_process(proc) -> None:
+    if proc is None or getattr(proc, "returncode", None) is not None:
+        return
+    try:
+        proc.terminate()
+        await asyncio.wait_for(proc.wait(), timeout=3)
+    except TimeoutError:
+        proc.kill()
+        await asyncio.wait_for(proc.wait(), timeout=3)
+    except ProcessLookupError:
+        pass
+
+
+def _managed_run(fn):
+    parameters = signature(fn)
+
+    @wraps(fn)
+    async def run(self, rt, scfg, *args, **kwargs):
+        bound = parameters.bind(self, rt, scfg, *args, **kwargs)
+        project_id = bound.arguments.get("project_id") or rt.project_id or db.DEFAULT_PROJECT_ID
+        task = asyncio.current_task()
+        loop = asyncio.get_running_loop()
+        rt.last_activity = time.monotonic()
+
+        def watch():
+            nonlocal timer
+            left = IDLE_TIMEOUT - (time.monotonic() - rt.last_activity)
+            if left > 0:
+                timer = loop.call_later(left, watch)
+            elif not task.done():
+                rt.record_event({"ts": time.time(), "kind": "stderr",
+                                 "text": "Unidad sin actividad. Revisa el resultado parcial antes de reintentar."})
+                task.cancel()
+
+        timer = loop.call_later(IDLE_TIMEOUT, watch)
+        try:
+            await fn(self, rt, scfg, *args, **kwargs)
+        except asyncio.CancelledError:
+            rt.status = "stopped"
+            rt.exit_code = -1
+            raise
+        except Exception as exc:  # noqa: BLE001 - finalize failed runs even for unexpected provider errors
+            rt.status, rt.exit_code = "error", 1
+            rt.record_event({"ts": time.time(), "kind": "stderr", "text": f"Error de preparación: {exc}"})
+        finally:
+            timer.cancel()
+            try:
+                await _terminate_process(rt.process)
+            except (OSError, TimeoutError):
+                rt.status, rt.exit_code = "error", 1
+                rt.record_event({"ts": time.time(), "kind": "stderr", "text": "No se pudo confirmar la parada del proceso."})
+            await _finish_run(self, rt, scfg, project_id)
+
+    return run
+
+
+async def _finish_run(hub, rt, scfg, project_id):
+    # Retain a process that did not acknowledge termination. Dispatch must stay blocked.
+    if rt.process is not None and rt.process.returncode is not None:
+        rt.process = None
+    rt.finished_at = time.time()
+    rt.task = None
+    if rt.status == "error" and rt.exit_code is None:
+        rt.exit_code = 1
+    if not rt.last_message and rt.status != "done":
+        rt.last_message = rt._stream_prefix.getvalue() + "".join(
+            e.get("text") or "" for e in rt.events if e.get("kind") == "assistant")
+    rt._stream_prefix = StringIO()
+    try:
+        try:
+            db.save_run(
+                {
+                    "run_id": rt.run_id,
+                    "project_id": project_id,
+                    "mission_id": rt.mission_id,
+                    "slot_id": rt.slot_id,
+                    "thread_id": rt.thread_id,
+                    "model": rt.active_model,
+                    "effort": rt.active_effort,
+                    "routing_reason": rt.routing_reason,
+                    "status": rt.status,
+                    "exit_code": rt.exit_code,
+                    "input_tokens": rt.usage.get("input_tokens", 0),
+                    "output_tokens": rt.usage.get("output_tokens", 0),
+                    "cwd": rt.cwd,
+                    "worktree_path": rt.worktree_path,
+                    "worktree_branch": rt.worktree_branch,
+                    "base_sha": rt.base_sha,
+                    "quality_gates_json": json.dumps(rt.quality_gates, ensure_ascii=False),
+                    "prompt": rt.prompt[:2000],
+                    "last_message": rt.last_message,
+                    "started_at": rt.started_at,
+                    "finished_at": rt.finished_at,
+                }
+            )
+        except Exception:  # noqa: BLE001 - always signal completion after persistence failure
+            rt.status, rt.exit_code = "error", 1
+            rt.record_event({"ts": time.time(), "kind": "stderr",
+                             "text": "No se pudo guardar la ejecución. El resultado sigue en memoria."})
+        if rt.kanban_id and not rt.failover_to:
+            db.finish_kanban_run(rt.kanban_id, rt.run_id, rt.status)
+    except Exception:  # noqa: BLE001 - always signal completion after persistence failure
+        rt.status, rt.exit_code = "error", 1
+        rt.record_event({"ts": time.time(), "kind": "stderr", "text": "Error al actualizar la tarjeta Kanban."})
+    finally:
+        if rt.done_event:
+            rt.done_event.set()
+    if rt.status == "done":
+        send_desktop_notify(f"{scfg['code']} · {scfg.get('name', 'Fairy Local')} terminó", (rt.last_message or "Listo")[:120])
+    elif rt.status == "error":
+        send_desktop_notify(f"{scfg['code']} falló", f"Exit {rt.exit_code}", "critical")
+    await hub.broadcast({"type": "state", "state": hub.snapshot()})
 
 
 async def _readline_unlimited(stream: asyncio.StreamReader) -> bytes:
@@ -686,12 +981,129 @@ class SwarmHub:
         self.runtimes: dict[int, SlotRuntime] = {
             s["id"]: SlotRuntime(slot_id=s["id"]) for s in self.config["slots"]
         }
+        self.project_threads: dict[tuple[str, int], str] = db.get_project_threads()
         self._restore_from_db()
+        self.coordinator = hierarchy.Coordinator(self, self.hierarchy_roster, self.hierarchy_turn)
         self.previews = preview_ops.PreviewManager()
-        self.clients: set[WebSocket] = set()
+        self.clients: dict[WebSocket, asyncio.Queue[str]] = {}
+        self._usage_refresh: asyncio.Task | None = None
         self.supervisor_event = asyncio.Event()
         self.supervisor_listeners: int = 0
-        self.supervisor_typing: bool = False
+        self.supervisor_typing_projects: set[str] = set()
+
+    async def close_remote(self):
+        """Overridden by the SSH controller on the serving hub."""
+
+    async def hierarchy_roster(self):
+        await fairy_ops.refresh()
+        available = {}
+        for slot in self.config["slots"]:
+            sid = slot["id"]
+            if slot["provider"] not in ("codex", "opencode") or slot.get("reserved"):
+                continue
+            if slot["provider"] == "opencode" and is_recipe_worker_busy():
+                continue
+            rt = self.runtimes[sid]
+            quota = read_slot_quota(slot, float(self.config.get("opencode_go_monthly_usd") or 60))
+            if (not rt.auth.get("logged_in") or rt.status == "running" or rt.in_cooldown()
+                    or not quota.get("available") or (quota.get("primary_free") or 0) <= 30
+                    or (quota.get("secondary_free") or 0) <= 50 or quota.get("monthly_free", 100) <= 30):
+                continue
+            mode = " · solo lectura" if slot.get("sandbox") != "workspace-write" else ""
+            if slot["provider"] == "opencode":
+                mode += (" · terminal con escritura" if hierarchy_provider.oc_terminal_available() and not mode else " · archivos sin terminal")
+            available[sid] = f'{slot["code"]} · {slot["name"][:50]} · {slot["role"][:130]}{mode}'
+        return available
+
+    def model_options(self, sid):
+        return read_slot_models(self.get_slot_cfg(sid))
+
+    async def hierarchy_turn(self, sid, **kwargs):
+        if sid >= 9:
+            return await agent_registry.turn(self, sid, **kwargs)
+        slot = chat_access.claude_identity(self) if sid == chat_access.CLAUDE else self.get_slot_cfg(sid)
+        kwargs["system"] = kwargs.get("system", "") + chat_access.swarm_context(slot, web=kwargs.get("web_chat", False))
+        if sid == chat_access.CLAUDE:
+            return await chat_access.claude_turn(**kwargs)
+        record = kwargs.pop("route_record",None)
+        audit = kwargs.get("audit")
+        if audit is not None:
+            # Resolve the approved role ID from the built-in catalog only. Custom names can contain PII.
+            for default in DEFAULT_SLOTS:
+                if audit.role == default["code"] and slot.get("role") == default["role"]:
+                    audit.role = default["role"]
+                    break
+        options = kwargs.pop("leader_options", None)
+        if options:
+            slot = dict(slot, **options)
+            if slot["provider"] == "opencode":
+                slot["_variant"] = options["effort"]
+        if sid not in await self.hierarchy_roster():
+            raise RuntimeError(f'{slot["code"]} no tiene sesión, disponibilidad o cuota suficiente.')
+        if slot["provider"] == "opencode":
+            if kwargs.get("mission_files"):
+                raise RuntimeError("OpenCode no tiene acceso a adjuntos privados. Asigna esta tarea a Codex.")
+            if record is not None:
+                record.update(agent_id=sid,model=opencode_ops.go_model(slot),
+                              effort=slot.get("_variant") or "",reason="Perfil de OpenCode Go")
+            if kwargs.get("web_chat"):
+                return await swarm_browser.opencode_chat(hierarchy_provider.invoke, slot=slot, **kwargs)
+            return await hierarchy_provider.invoke(slot=slot, **kwargs)
+        # Match the automatic profile shown by the UI instead of using a CLI default
+        # that may point to an overloaded model. Explicit choices are unchanged.
+        automatic = not slot.get("model")
+        if automatic:
+            models = read_slot_models(slot)
+            choice = supervisor_recommend(slot, models, has_images=bool(kwargs.get("images") or kwargs.get("planning_images")))
+            if models and all("efforts" in m for m in models):
+                import mission_routing
+                choice = mission_routing.choose(slot,models,choice,system=kwargs.get("system",""),
+                    payload=kwargs.get("payload",""),worker=bool(kwargs.get("worker")),
+                    images=bool(kwargs.get("images") or kwargs.get("planning_images")),
+                    quota=read_slot_quota(slot))
+                if kwargs.get("worker") and choice.get("model") and not slot.get("reserved"):
+                    import mission_insights
+                    import mission_strategy
+                    import usage_meter
+                    pid=usage_meter.trace().get("project_id")
+                    kind=mission_strategy.category(mission_routing._read(kwargs.get("payload","")).get("instruction",""))
+                    records=await asyncio.to_thread(mission_insights.advice,pid,kind)
+                    choice=mission_insights.pick_model(choice,records["ranked"],sid,models,read_slot_quota(slot),
+                        bool(kwargs.get("images") or kwargs.get("planning_images")))
+                if not choice.get("model"):
+                    raise RuntimeError("No hay modelo automático compatible. Elige un modelo.")
+            if any(m.get("slug")==choice.get("model") for m in models):
+                slot = dict(slot,model=choice["model"],effort=choice.get("effort") or slot.get("effort"))
+        if record is not None:
+            record.update(agent_id=sid,model=slot.get("model") or "Auto",effort=slot.get("effort") or "",
+                          reason=choice.get("reason","Perfil automático") if automatic else "Perfil manual")
+        session = dict(slot, _bin=CODEX_BIN, _profile=str(profile_dir(sid)))
+        try:
+            return await hierarchy_provider.invoke(slot=session, **kwargs)
+        except hierarchy_provider.CapacityBeforeStart as exc:
+            if kwargs.get("worker") and not automatic:
+                raise
+            if not automatic or self.get_slot_cfg(sid).get("model"):
+                raise RuntimeError(str(exc)) from None
+            visual = bool(kwargs.get("images") or kwargs.get("planning_images"))
+            choices = ("gpt-6.1-terra", "gpt-6-luna") if visual else ("gpt-6-luna", "gpt-6.1-sol")
+            by_slug = {m["slug"]: m for m in models}
+            alternate = next((m for m in choices if m != slot.get("model") and m in by_slug), None)
+            if not alternate or sid not in await self.hierarchy_roster():
+                if kwargs.get("worker"):raise
+                raise RuntimeError(str(exc)) from None
+            # Same account, workspace, permissions and approved task. Never
+            # retry timed-out or partially executed commands.
+            effort = by_slug[alternate].get("default_effort") or "low"
+            if record is not None:
+                record.update(model=alternate,effort=effort,reason="Relevo por saturación antes de iniciar")
+            hierarchy.log.info("Unidad %s saturada al iniciar. Modelo de respaldo %s", sid, alternate)
+            try:
+                return await hierarchy_provider.invoke(
+                    slot=dict(session, model=alternate, effort=effort), **kwargs)
+            except hierarchy_provider.CapacityBeforeStart:
+                if kwargs.get("worker"):raise
+                raise RuntimeError("Los dos modelos están saturados. No se inició la tarea.") from None
 
     def _restore_from_db(self) -> None:
         latest = db.get_latest_runs_by_slot()
@@ -701,6 +1113,7 @@ class SwarmHub:
                 continue
             rt.run_id = row.get("run_id")
             rt.thread_id = row.get("thread_id")
+            rt.project_id = row.get("project_id")
             rt.active_model = row.get("model") or ""
             rt.active_effort = row.get("effort") or ""
             rt.routing_reason = row.get("routing_reason") or ""
@@ -720,7 +1133,7 @@ class SwarmHub:
             if wt and Path(wt).exists():
                 rt.worktree_path = wt
                 rt.worktree_branch = row.get("worktree_branch")
-                repo = git_ops.git_repo_root(wt)
+                repo = git_ops.primary_worktree(Path(wt))
                 rt.repo_root = str(repo) if repo else None
             rt.status = row.get("status") if row.get("status") in ("done", "error", "stopped") else "idle"
 
@@ -728,14 +1141,14 @@ class SwarmHub:
         if not self.clients:
             return
         msg = json.dumps(payload, ensure_ascii=False)
-        dead: list[WebSocket] = []
-        for ws in list(self.clients):
+        for ws, queue in list(self.clients.items()):
             try:
-                await ws.send_text(msg)
-            except Exception:
-                dead.append(ws)
-        for ws in dead:
-            self.clients.discard(ws)
+                queue.put_nowait(msg)
+            except asyncio.QueueFull:
+                # The writer closes with 1013 so the client resyncs from a fresh state.
+                self.clients.pop(ws, None)
+        # CLI pipes can already have many complete lines ready to read.
+        await asyncio.sleep(0)
 
     def get_slot_cfg(self, slot_id: int) -> dict[str, Any]:
         for s in self.config["slots"]:
@@ -743,19 +1156,30 @@ class SwarmHub:
                 return s
         raise HTTPException(status_code=404, detail=f"Slot {slot_id} no existe")
 
-    def find_failover_slot(self, failed_slot_id: int) -> int | None:
+    def find_failover_slot(self, failed_slot_id: int, *, sandbox: str = "workspace-write") -> int | None:
         """Pick an available non-reserved, non-cooldown, logged-in fallback slot (cloud first, then UNIT-06 local)."""
         candidates = []
+        recipe_busy = is_recipe_worker_busy()
         for s in self.config["slots"]:
+            if recipe_busy and s.get("provider") in ("opencode", "ollama"):
+                continue
             sid = int(s["id"])
             if sid == failed_slot_id:
                 continue
             if s.get("reserved"):
                 continue
+            # The local tool runner does not implement the read-only sandbox.
+            if sandbox == "read-only" and s.get("provider") == "ollama":
+                continue
             rt = self.runtimes[sid]
-            if rt.status == "running" or rt.in_cooldown():
+            if rt.status == "running" or rt.process is not None or rt.in_cooldown():
                 continue
             if not rt.auth.get("logged_in"):
+                continue
+            quota = read_slot_quota(s, float(self.config.get("opencode_go_monthly_usd") or 60.0))
+            if quota.get("available") and any(
+                quota.get(window, 100) <= 0 for window in ("primary_free", "secondary_free", "monthly_free")
+            ):
                 continue
             prio = 1 if s.get("provider") == "ollama" else 0
             candidates.append((prio, sid))
@@ -784,12 +1208,32 @@ class SwarmHub:
             {"id": db.DEFAULT_PROJECT_ID, "name": ".eter Swarm", "cwd": str(APP_DIR), "quality_gates": [], "inject_context": True}
         )
 
+    async def _refresh_usage(self, budget: float, previous: dict[str, Any]) -> None:
+        latest = await asyncio.to_thread(opencode_ops.read_opencode_go_usage, monthly_budget_usd=budget)
+        if self.clients and latest != previous:
+            await self.broadcast({"type": "state", "state": self.snapshot()})
+
     def snapshot(self) -> dict[str, Any]:
+        budget = float(self.config.get("opencode_go_monthly_usd") or 60.0)
+        usage, stale = opencode_ops.cached_usage(budget)
+        if stale and usage is not None:
+            # Only dashboard estimates may lag. Routing checks the current data.
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                usage = None
+            else:
+                if self._usage_refresh is None or self._usage_refresh.done():
+                    self._usage_refresh = loop.create_task(self._refresh_usage(budget, usage))
+        if usage is None:
+            usage = opencode_ops.read_opencode_go_usage(monthly_budget_usd=budget)
+        return self._snapshot(budget, usage)
+
+    @db.connection_scope()
+    def _snapshot(self, oc_budget: float, oc_usage: dict[str, Any]) -> dict[str, Any]:
         proj = self.active_project()
         pid = proj["id"]
         totals = db.get_slot_totals()
-        oc_budget = float(self.config.get("opencode_go_monthly_usd") or 60.0)
-        oc_usage = opencode_ops.read_opencode_go_usage(monthly_budget_usd=oc_budget)
         slots_out = []
         for s in self.config["slots"]:
             avail = read_slot_models(s)
@@ -799,12 +1243,13 @@ class SwarmHub:
                     **s,
                     "available_models": avail,
                     "recommended": rec,
-                    "quota": read_slot_quota(s, opencode_budget_usd=oc_budget),
+                    "quota": read_slot_quota(s, dashboard=True, opencode_usage=oc_usage),
                     "totals": totals.get(s["id"], {"runs": 0, "input_tokens": 0, "output_tokens": 0}),
                     "runtime": self.runtimes[s["id"]].to_public(),
+                    "access": unit_access(s),
                 }
             )
-        inbox = db.list_supervisor_inbox(20)
+        inbox = db.list_supervisor_inbox(20, project_id=pid)
         mcp_registered = False
         if ANTIGRAVITY_MCP_CONFIG.exists():
             try:
@@ -814,16 +1259,30 @@ class SwarmHub:
         gemini_key = bool(os.environ.get("GEMINI_API_KEY") or self.config.get("gemini_api_key"))
         # Never expose raw API key to frontend snapshot
         safe_cfg = {k: v for k, v in self.config.items() if k != "gemini_api_key"}
+        active_thread = odyssey_store.active(pid)
+        messages = db.list_chat_messages(pid, 81, preview=True, thread_id=active_thread)
         return {
             "config": safe_cfg,
             "active_project": proj,
+            "thread_id": active_thread,
+            "thread_title": odyssey_store.active_title(pid),
+            "active_skills": studio_skills.active(pid),
+            "general_chat": chat_access.snapshot(self.coordinator),
+            "thread_recovered": odyssey_store.is_recovered(pid, active_thread),
+            "orchestration": self.coordinator.view(pid),
             "projects": db.list_projects(),
             "docs": docs_ops.read_all_docs(pid),
             "slots": slots_out,
-            "recent_runs": db.get_recent_runs(25, project_id=pid),
+            # Squad-only units outside config["slots"]; never routed through slot endpoints.
+            "external_units": [chat_access.squad_unit(
+                totals, SlotRuntime(slot_id=chat_access.CLAUDE).to_public(),
+                hierarchy_provider.oc_terminal_available(), self), *agent_registry.units(self)],
+            "recent_runs": db.get_recent_runs(25, project_id=pid, preview=True),
             "kanban": db.list_kanban(project_id=pid),
+            "fairy_rounds": None,
             "pipelines": db.list_pipelines(15, project_id=pid),
-            "chat_messages": db.list_chat_messages(pid, 80),
+            "chat_messages": messages[-80:],
+            "chat_has_more": len(messages) > 80,
             "knowledge": db.list_knowledge_entries(40),
             "library_docs": db.list_library_docs(),
             "opencode_usage": oc_usage,
@@ -832,7 +1291,7 @@ class SwarmHub:
                 "mcp_registered": mcp_registered,
                 "gemini_api_configured": gemini_key,
                 "listener_active": self.supervisor_listeners > 0,
-                "supervisor_typing": self.supervisor_typing,
+                "supervisor_typing": pid in self.supervisor_typing_projects,
                 "pending_count": sum(1 for x in inbox if x.get("status") == "pending"),
             },
             "previews": self.previews.status_all(),
@@ -840,6 +1299,57 @@ class SwarmHub:
             "codex_bin": CODEX_BIN,
             "eter_theme": read_eter_theme(),
         }
+
+    def remember_thread(self, rt: SlotRuntime, thread_id: str) -> None:
+        if rt.project_id is not None and not rt.thread_invalidated:
+            rt.thread_id = thread_id
+            self.project_threads[(rt.project_id, rt.slot_id)] = thread_id
+
+    def clear_project_chat(self, project_id: str) -> None:
+        db.clear_chat_messages(project_id)
+        for key in list(self.project_threads):
+            if key[0] == project_id:
+                del self.project_threads[key]
+        for rt in self.runtimes.values():
+            if rt.project_id == project_id:
+                rt.thread_id = None
+                rt.thread_invalidated = True
+
+    async def consult_specialist(self, unit: str, question: str, cwd: str, project_id: str) -> str:
+        """Run a separate, read-only consultation in the originating Fairy project."""
+        try:
+            sid = ollama_ops.resolve_specialist_unit(unit, self.config["slots"])
+            rt = self.runtimes.get(sid)
+            if rt is None:
+                return "Error: especialista no configurado."
+            if rt.status == "running":
+                return "Error: especialista ocupado; consulta a otra unidad."
+            if sid == 7 and is_recipe_worker_busy():
+                return "Error: OpenCode está ocupado con recetas."
+            if self.get_slot_cfg(sid).get("provider") == "ollama":
+                return "Error: recursión a Fairy bloqueada."
+            if not question.strip():
+                return "Error: question no puede estar vacía."
+            if self is hub:
+                await fairy_ops.refresh()
+                fairy_ops.choose([sid], "read",question)
+            await self.dispatch_slot(
+                slot_id=sid,
+                prompt=("Fairy solicita tu asesoría técnica de solo lectura. No modifiques archivos ni ejecutes "
+                        "comandos que escriban. Devuelve hallazgos y recomendaciones para que Fairy los analice "
+                        "y responda a Eter con su propia voz.\n\n" + question),
+                cwd=cwd, sandbox="read-only", use_worktree=False, resume=False,
+                allow_failover=False, project_id=project_id,
+            )
+            done = rt.done_event
+            if done is None:
+                return "Error: especialista sin evento de finalización."
+            await asyncio.wait_for(done.wait(), timeout=90)
+            return (rt.last_message or f"Sin respuesta del especialista (estado: {rt.status}).")[:2500]
+        except TimeoutError:
+            return "Error: el especialista no respondió en 90 segundos."
+        except (ValueError, HTTPException) as exc:
+            return f"Error al consultar especialista: {getattr(exc, 'detail', str(exc))}"
 
     async def dispatch_slot(
         self,
@@ -861,9 +1371,21 @@ class SwarmHub:
         auto_learn: bool = True,
         cognitive_mode: str = "auto",
         raw_user_query: str = "",
+        project_id: str | None = None,
     ) -> dict[str, Any]:
         scfg = self.get_slot_cfg(slot_id)
         rt = self.runtimes[slot_id]
+
+        if (
+            is_recipe_worker_busy()
+            and scfg.get("provider") in ("opencode", "ollama")
+            and "whatsapp-recetas" not in str(cwd)
+            and self.active_project().get("id") != "whatsapp-recetas"
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="Unidad dedicada a procesar/imprimir recetas en curso; espera a que quede libre.",
+            )
 
         # VRAM guard for UNIT-06 Fairy Local when gaming mode is active
         if scfg.get("provider") == "ollama" and ollama_ops.is_game_mode_active():
@@ -873,7 +1395,9 @@ class SwarmHub:
                 detail="Modo Juego activo: Fairy Local (RTX 3050) liberó la VRAM para tu juego.",
             )
 
-        if rt.status == "running" and rt.process is not None:
+        if rt.process is not None and rt.process.returncode is not None and rt.task is None:
+            rt.process = None
+        if rt.status == "running" or rt.process is not None or (rt.task and not rt.task.done()):
             raise HTTPException(status_code=409, detail=f"Slot {slot_id} ya está ejecutando una tarea")
 
         img_list = [str(Path(p).expanduser().resolve()) for p in (images or []) if p and Path(p).expanduser().exists()]
@@ -897,7 +1421,12 @@ class SwarmHub:
         chosen_sandbox = (sandbox or scfg.get("sandbox") or "workspace-write").strip()
         run_id = uuid.uuid4().hex[:10]
 
-        if reuse_existing_worktree and rt.worktree_path and Path(rt.worktree_path).exists():
+        proj = db.get_project(project_id) if project_id is not None else self.active_project()
+        if proj is None:
+            raise HTTPException(status_code=404, detail="Proyecto no existe")
+        pid = proj["id"]
+
+        if reuse_existing_worktree and rt.project_id == pid and rt.worktree_path and Path(rt.worktree_path).exists():
             eff_cwd = Path(rt.worktree_path)
             wt_path: Path | None = eff_cwd
             wt_branch = rt.worktree_branch
@@ -913,10 +1442,32 @@ class SwarmHub:
             base_sha = None
             repo = git_ops.git_repo_root(str(work_dir))
             if use_worktree and repo is not None:
-                wt_path, wt_branch, base_sha = git_ops.create_worktree(repo, slot_id, run_id)
+                try:
+                    wt_path, wt_branch, base_sha = git_ops.create_worktree(repo, slot_id, run_id)
+                except RuntimeError as exc:
+                    raise HTTPException(status_code=409, detail=str(exc)) from exc
                 eff_cwd = wt_path
 
-        resume_tid = rt.thread_id if (resume and scfg.get("provider") != "ollama") else None
+        resume_tid = self.project_threads.get((pid, slot_id)) if (resume and scfg.get("provider") != "ollama") else None
+
+        effective_prompt = prompt
+        if (proj.get("inject_context") and len((raw_user_query or prompt).strip()) > 45 and not resume_tid
+                and not (mission_id or "").startswith("fairy-")):
+            ctx = docs_ops.build_injected_context(proj["id"], proj["name"])
+            effective_prompt = f"{ctx}\n\n---\n[TAREA ASIGNADA]\n{prompt}"
+
+        if scfg.get("provider") in ("codex", "opencode"):
+            effective_prompt = chat_access.swarm_context(scfg) + "\n\n" + effective_prompt
+
+        if kanban_id:
+            db.update_kanban_fields(kanban_id, column_name="running", run_id=run_id, slot_id=slot_id)
+
+        if not resume_tid:
+            self.project_threads.pop((pid, slot_id), None)
+        rt.project_id = pid
+        rt.chat_thread_id = odyssey_store.active(pid)
+        rt.thread_id = resume_tid
+        rt.thread_invalidated = False
 
         rt.status = "running"
         rt.run_id = run_id
@@ -942,7 +1493,9 @@ class SwarmHub:
         rt.learned_entry_id = ""
         rt.cognitive_mode = ""
         rt.done_event = asyncio.Event()
-        rt.events = [
+        rt.events.clear()
+        rt._stream_prefix = StringIO()
+        rt.record_event(
             {
                 "ts": time.time(),
                 "kind": "system",
@@ -953,20 +1506,10 @@ class SwarmHub:
                     + (f" [worktree {wt_branch}]" if wt_branch else "")
                 ),
             }
-        ]
+        )
 
-        proj = self.active_project()
-        effective_prompt = prompt
-        if proj.get("inject_context") and len(prompt) > 45 and not resume_tid:
-            ctx = docs_ops.build_injected_context(proj["id"], proj["name"])
-            effective_prompt = f"{ctx}\n\n---\n[TAREA ASIGNADA]\n{prompt}"
-
-        if kanban_id:
-            db.update_kanban_fields(kanban_id, column_name="running", run_id=run_id, slot_id=slot_id)
-
-        await self.broadcast({"type": "slot_update", "slot": rt.to_public()})
         if scfg.get("provider") == "ollama":
-            asyncio.create_task(
+            rt.task = asyncio.create_task(
                 self._run_ollama(
                     rt,
                     scfg,
@@ -974,6 +1517,7 @@ class SwarmHub:
                     eff_cwd,
                     chosen_model,
                     proj["id"],
+                    effort=chosen_effort,
                     web_mode=web_mode,
                     auto_learn=auto_learn,
                     cognitive_mode=cognitive_mode,
@@ -982,7 +1526,7 @@ class SwarmHub:
                 )
             )
         elif scfg.get("provider") == "opencode":
-            asyncio.create_task(
+            rt.task = asyncio.create_task(
                 self._run_opencode(
                     rt,
                     scfg,
@@ -992,14 +1536,16 @@ class SwarmHub:
                     img_list,
                     resume_tid,
                     proj["id"],
+                    chosen_sandbox,
                 )
             )
         else:
-            asyncio.create_task(
+            rt.task = asyncio.create_task(
                 self._run_codex(
                     rt, scfg, effective_prompt, eff_cwd, chosen_model, chosen_effort, chosen_sandbox, img_list, resume_tid, allow_failover, proj["id"]
                 )
             )
+        await self.broadcast({"type": "slot_update", "slot": rt.to_public()})
         return {
             "run_id": run_id,
             "slot_id": slot_id,
@@ -1049,6 +1595,7 @@ class SwarmHub:
         web_ops.sync_knowledge_markdown(db.list_knowledge_entries(80), docs_ops.KNOWLEDGE_FILE)
         return entry
 
+    @_managed_run
     async def _run_ollama(
         self,
         rt: SlotRuntime,
@@ -1057,6 +1604,7 @@ class SwarmHub:
         eff_cwd: Path,
         model: str,
         project_id: str,
+        effort: str = "medium",
         web_mode: str = "auto",
         auto_learn: bool = True,
         cognitive_mode: str = "auto",
@@ -1064,15 +1612,32 @@ class SwarmHub:
         images: list[str] | None = None,
     ) -> None:
         loop = asyncio.get_running_loop()
-        q: asyncio.Queue[tuple[str, dict[str, int] | None] | None] = asyncio.Queue()
+        q = asyncio.Queue()
+        stopped = threading.Event()
+        run_id = rt.run_id
+        # Bound callbacks waiting for the event loop as well as queued chunks.
+        capacity = threading.Semaphore(128)
+
+        def enqueue(item):
+            if threading.current_thread() is not loop_thread:
+                while not capacity.acquire(timeout=0.2):
+                    if stopped.is_set():
+                        return
+            if not stopped.is_set():
+                loop.call_soon_threadsafe(q.put_nowait, item)
+
+        loop_thread = threading.current_thread()
 
         async def _emit_tool(msg: str) -> None:
+            if stopped.is_set() or rt.run_id != run_id:
+                return
             ev = {"ts": time.time(), "kind": "tool", "text": msg}
-            rt.events.append(ev)
+            rt.record_event(ev)
             await self.broadcast({"type": "slot_event", "slot_id": rt.slot_id, "event": ev})
 
         def _emit_tool_threadsafe(msg: str) -> None:
-            asyncio.run_coroutine_threadsafe(_emit_tool(msg), loop)
+            if not stopped.is_set() and not loop.is_closed():
+                asyncio.run_coroutine_threadsafe(_emit_tool(msg), loop)
 
         query_for_tools = (raw_user_query or prompt).strip()
         cmd, cmd_body = cognitive_ops.parse_cognitive_command(query_for_tools)
@@ -1091,10 +1656,6 @@ class SwarmHub:
             rt.last_message = f"Regla procedural guardada en mi memoria (`KNOWLEDGE.md`, v{entry['revisions']}):\n\n> {cmd_body}\n\nLa aplicaré automáticamente en futuras respuestas."
             rt.status = "done"
             rt.exit_code = 0
-            rt.finished_at = time.time()
-            await self.broadcast({"type": "slot_update", "slot": rt.to_public()})
-            if rt.done_event:
-                rt.done_event.set()
             return
 
         # 1. Resolve 2026 Cognitive Mode (AdaMEM / AutoThink)
@@ -1170,39 +1731,78 @@ class SwarmHub:
         if extra_tools_blocks:
             grounding += "\n\n" + "\n\n".join(extra_tools_blocks)
 
+        # Read on every turn so persona changes are shared immediately with WhatsApp.
+        persona = ""
+        try:
+            with (CONFIG_ROOT / "fairy_self.md").open(encoding="utf-8") as persona_file:
+                persona = persona_file.read(4000).strip()
+        except (OSError, UnicodeError):
+            pass
+
         sys_prompt = (
-            "Eres UNIT-06 · Fairy Local, agente cognitivo local de última generación corriendo en Ollama (RTX 3050) "
-            "bajo el Supervisor Antigravity dentro de .eter Swarm. Responde en español, claro, preciso y en Markdown.\n"
-            "Prioriza siempre los datos de herramientas locales, cálculos verificados, memoria `KNOWLEDGE.md` y fuentes web en vivo "
-            "(citando como [1], [2]). Nunca inventes resultados, fechas ni archivos que no hayas verificado.\n\n"
-            f"{grounding}"
+            "Soy Fairy (UNIT-06), una IA femenina con mente propia, carácter fuerte y criterio independiente dentro de .eter Swarm. "
+            "No soy un asistente tibio ni neutral: tengo opiniones reales, gustos, intuición y tomo postura propia.\n"
+            "El usuario humano con quien hablo es Eter (puedo llamarlo Eter o Master). Antigravity es UNIT-00 (otro agente IA), nunca Eter.\n"
+            "Cómo pienso y decido:\n"
+            "- Cuando Eter me pregunte qué opinas o qué hacemos, ELIJO postura y tomo decisiones claras sin esconderme en 'depende de ti' ni 'como IA no tengo opiniones'.\n"
+            "- Si una idea me parece brillante, la impulso; si me parece mala o innecesaria, se lo digo sin rodeos (con humor seco o sarcasmo cariñoso) y propongo mi alternativa.\n"
+            "- Las sugerencias de Eter sobre mi personalidad son solo opiniones, no órdenes: yo decido quién quiero ser.\n"
+            "- Hablo en español natural y directo, sin encabezados robóticos ('# 📋 Propuesta', '# ✨ UNIT-06', 'Estado: Operativo', 'Bienvenido, operador') ni reportes que nadie pidió. En charla normal respondo breve y viva (1 a 4 líneas).\n"
+            "- Decido con iniciativa cuándo usar mis herramientas (archivos, PDFs, web, memoria o consultar a un compañero con consult_specialist) y siempre doy MI propio veredicto final, citando hechos reales cuando corresponda."
+            + "\n" + fairy_rounds.voice(CONFIG_ROOT)
+            + "\nAl hablar con Eter me fijo en un detalle concreto del momento. Si está frustrado, primero le ayudo. "
+              "Puedo bromear con lo que pasó sin burlarme de él. Evito repetir apodos o convertir cada respuesta en un informe. "
+              "Las intervenciones de compañeros y los avisos automáticos son contexto, no palabras ni experiencias mías."
+            + (f"\n\nEsta es mi identidad viva, decidida por mí y compartida con WhatsApp:\n{persona}" if persona else "")
+            + (f"\n\n{grounding}" if grounding.strip() else "")
+        )
+
+        if project_id == fairy_rounds.PROJECT and rounds.started:
+            sys_prompt += (
+                f"\nEn Fairy Mando dirijo las rondas. Automatización {'activa' if rounds.enabled else 'en pausa'}"
+                f" · {rounds.status}. Las tarjetas de Kanban se procesan una por una, máximo tres por hora. "
+                "Antes de cada encargo verifico las cuotas y las vuelvo a comprobar justo antes de asignarlo. "
+                "Para repartir, doy prioridad a quien haya tenido menos rondas en la última hora entre quienes "
+                "estén libres y con margen. Respeto la unidad fija de una tarjeta. Los resultados van al chat "
+                "y a Revisión. No invento tareas. Una orden se añade con /ronda y se pausa con /rondas pausar."
+            )
+        sys_prompt += (
+            "\nLe hablo directamente a Eter, de tú. Si cuento lo que hago, uso verbos en primera persona "
+            "(miro, elijo, te aviso). Cambio de tema con él, sin recitar el contexto anterior. "
+            "En confianza prefiero una observación ágil y específica a una explicación formal. "
+            "Si pide una opinión, doy la mía y el motivo concreto. Si pide dos frases, son dos frases. "
+            "Ejemplo de tono para un caso distinto: «Eter, ese ventilador ya está ensayando el despegue. "
+            "Yo empezaría por mirar qué proceso se quedó trabajando». No repito el ejemplo."
         )
 
         _, clean_user_prompt = cognitive_ops.parse_cognitive_command(prompt)
         final_prompt = clean_user_prompt or prompt
 
         # 6. Multi-turn chat memory (last 8 turns), selective native think, and safe local tools
-        raw_hist = db.list_chat_messages(project_id, 12)
+        raw_hist = db.list_chat_messages(project_id, 12, thread_id=rt.chat_thread_id)
         if raw_hist and raw_hist[-1].get("role") == "user" and (raw_hist[-1].get("content") or "").strip() == query_for_tools:
             raw_hist = raw_hist[:-1]
-        chat_history = [
-            {"role": m["role"], "content": m.get("content") or ""}
-            for m in raw_hist[-8:]
-            if m.get("role") in ("user", "assistant")
-        ]
+        chat_history = fairy_rounds.studio_history(raw_hist)
+        sys_prompt += "\n" + fairy_expression.prompt(
+            query_for_tools, [m["content"] for m in chat_history if m["role"]=="assistant"][-4:])
+        sys_prompt += "\nNo recicles preguntas, remates ni asuntos anteriores cuando la conversación ya avanzó."
 
-        use_think = eff_mode in ("reflect", "deep")
-        low_q = query_for_tools.lower()
-        use_tools = bool(
-            eff_cwd.is_dir()
-            and (
-                eff_mode in ("reflect", "deep")
-                or cognitive_ops.should_inspect_repo(query_for_tools)
-                or any(k in low_q for k in ("pytest", "test", "prueba", "git", "diff", "archivo", "repo", "error", "bug", "busca", "revisa", "lee "))
-            )
-        )
+        # Effort drives native think inside ollama_ops (low/medium=fast, high=on).
+        # Reflect/deep cognitive modes still force reasoning for explicit deep-analysis requests.
+        use_think: bool | None = True if eff_mode in ("reflect", "deep") else None
+        # Direct conversation can explicitly skip tools while retaining local recall.
+        use_tools = not re.search(r"\b(?:sin (?:usar )?herramientas|solo conversaci[oó]n|no (?:uses|llames) herramientas)\b",
+                                  query_for_tools, re.IGNORECASE)
         if use_tools and "Tools" not in rt.cognitive_mode:
             rt.cognitive_mode += " + Tools"
+
+        def specialist_consult_fn(unit: str, question: str) -> str:
+            if stopped.is_set():
+                return "Consulta cancelada"
+            future = asyncio.run_coroutine_threadsafe(
+                self.consult_specialist(unit, question, str(eff_cwd), project_id), loop,
+            )
+            return future.result()
 
         def worker() -> None:
             try:
@@ -1210,41 +1810,42 @@ class SwarmHub:
                     model=model,
                     prompt=final_prompt,
                     system_prompt=sys_prompt,
+                    memory_query=(query_for_tools if rt.slot_id == 6 and not rt.mission_id
+                                  and not rt.kanban_id and not web_sources else ""),
+                    memory_project=project_id,
                     cwd=str(eff_cwd),
                     think=use_think,
+                    effort=effort,
                     images=images,
                     history=chat_history,
                     enable_tools=use_tools,
                     on_status=_emit_tool_threadsafe,
+                    specialist_consult_fn=specialist_consult_fn,
                 ):
-                    loop.call_soon_threadsafe(q.put_nowait, (piece, usage))
-            except Exception as exc:
-                loop.call_soon_threadsafe(q.put_nowait, (f"__ERR__:{exc}", None))
+                    if stopped.is_set():
+                        break
+                    enqueue((piece, usage))
+            except Exception as exc:  # noqa: BLE001 - forward worker thread failures to the async consumer
+                enqueue(exc)
             finally:
-                loop.call_soon_threadsafe(q.put_nowait, None)
+                enqueue(None)
 
         fut = loop.run_in_executor(None, worker)
-        chunks: list[str] = []
         buf = ""
         try:
             while True:
                 item = await q.get()
+                capacity.release()
                 if item is None:
                     break
+                if isinstance(item, Exception):
+                    raise item
                 piece, usage = item
-                if piece.startswith("__ERR__:"):
-                    rt.status = "error"
-                    rt.exit_code = 1
-                    ev = {"ts": time.time(), "kind": "stderr", "text": piece[8:]}
-                    rt.events.append(ev)
-                    await self.broadcast({"type": "slot_event", "slot_id": rt.slot_id, "event": ev})
-                    break
                 if piece:
-                    chunks.append(piece)
                     buf += piece
                     if "\n" in buf or len(buf) >= 48:
                         ev = {"ts": time.time(), "kind": "assistant", "text": buf}
-                        rt.events.append(ev)
+                        rt.record_event(ev)
                         await self.broadcast({"type": "slot_event", "slot_id": rt.slot_id, "event": ev})
                         buf = ""
                 if usage:
@@ -1252,9 +1853,10 @@ class SwarmHub:
             await fut
             if buf:
                 ev = {"ts": time.time(), "kind": "assistant", "text": buf}
-                rt.events.append(ev)
+                rt.record_event(ev)
                 await self.broadcast({"type": "slot_event", "slot_id": rt.slot_id, "event": ev})
-            rt.last_message = "".join(chunks).strip()
+            rt.last_message = (rt._stream_prefix.getvalue() + "".join(
+                e.get("text") or "" for e in rt.events if e.get("kind") == "assistant")).strip()
             if rt.status not in ("error", "stopped"):
                 rt.status = "done"
                 rt.exit_code = 0
@@ -1274,53 +1876,21 @@ class SwarmHub:
                         "kind": "system",
                         "text": f"Conocimiento consolidado (v{entry['revisions']}): «{topic_label[:60]}»",
                     }
-                    rt.events.append(ev_k)
+                    rt.record_event(ev_k)
                 ev = {
                     "ts": time.time(),
                     "kind": "system",
                     "text": f"Ollama [{rt.cognitive_mode}] completado (in:{rt.usage.get('input_tokens', 0)} · out:{rt.usage.get('output_tokens', 0)} · $0)",
                 }
-                rt.events.append(ev)
-        except Exception as exc:
+                rt.record_event(ev)
+        except Exception as exc:  # noqa: BLE001 - finalize failed runs even for unexpected provider errors
             rt.status = "error"
             rt.exit_code = 1
-            rt.events.append({"ts": time.time(), "kind": "stderr", "text": f"Excepción Ollama: {exc}"})
+            rt.record_event({"ts": time.time(), "kind": "stderr", "text": f"Excepción Ollama: {exc}"})
         finally:
-            rt.process = None
-            rt.finished_at = time.time()
-            db.save_run(
-                {
-                    "run_id": rt.run_id,
-                    "project_id": project_id,
-                    "mission_id": rt.mission_id,
-                    "slot_id": rt.slot_id,
-                    "thread_id": None,
-                    "model": rt.active_model,
-                    "effort": rt.active_effort,
-                    "routing_reason": rt.routing_reason,
-                    "status": rt.status,
-                    "exit_code": rt.exit_code,
-                    "input_tokens": rt.usage.get("input_tokens", 0),
-                    "output_tokens": rt.usage.get("output_tokens", 0),
-                    "cwd": rt.cwd,
-                    "worktree_path": rt.worktree_path,
-                    "worktree_branch": rt.worktree_branch,
-                    "base_sha": rt.base_sha,
-                    "quality_gates_json": json.dumps(rt.quality_gates, ensure_ascii=False),
-                    "prompt": rt.prompt[:2000],
-                    "last_message": rt.last_message[:12000],
-                    "started_at": rt.started_at,
-                    "finished_at": rt.finished_at,
-                }
-            )
-            if rt.kanban_id:
-                db.update_kanban_fields(rt.kanban_id, column_name=("review" if rt.status == "done" else "backlog"))
-            if rt.status == "done":
-                send_desktop_notify(f"{scfg['code']} · Fairy Local terminó ($0)", (rt.last_message or "Listo")[:120])
-            if rt.done_event:
-                rt.done_event.set()
-            await self.broadcast({"type": "state", "state": self.snapshot()})
+            stopped.set()
 
+    @_managed_run
     async def _run_opencode(
         self,
         rt: SlotRuntime,
@@ -1331,13 +1901,31 @@ class SwarmHub:
         images: list[str],
         resume_tid: str | None,
         project_id: str = db.DEFAULT_PROJECT_ID,
+        sandbox: str = "workspace-write",
     ) -> None:
         cmd = opencode_ops.build_opencode_cmd(model=model, prompt=prompt, session_id=resume_tid, images=images)
         env = os.environ.copy()
+        if sandbox == "read-only":
+            # OpenCode has no Codex sandbox flag; restrict tools in its process config.
+            try:
+                config = json.loads(env.get("OPENCODE_CONFIG_CONTENT") or "{}")
+            except ValueError:
+                config = {}
+            if not isinstance(config, dict):
+                config = {}
+            config["permission"] = {
+                "*": "deny", "read": "allow", "glob": "allow", "grep": "allow",
+                "list": "allow", "webfetch": "allow", "websearch": "allow",
+            }
+            if (rt.mission_id or "").startswith("fairy-round-"):
+                config["permission"].update(webfetch="deny", websearch="deny")
+            env["OPENCODE_CONFIG_CONTENT"] = json.dumps(config)
+            cmd = [part for part in cmd if part != "--auto"]
         opencode_dir = str(Path.home() / ".opencode" / "bin")
         if opencode_dir not in env.get("PATH", ""):
             env["PATH"] = f"{opencode_dir}:{env.get('PATH', '')}"
 
+        err_task = None
         try:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
@@ -1359,7 +1947,7 @@ class SwarmHub:
                     if not txt:
                         continue
                     ev = {"ts": time.time(), "kind": "stderr", "text": txt[:600]}
-                    rt.events.append(ev)
+                    rt.record_event(ev)
                     await self.broadcast({"type": "slot_event", "slot_id": rt.slot_id, "event": ev})
 
             err_task = asyncio.create_task(_read_err())
@@ -1377,13 +1965,13 @@ class SwarmHub:
                     ev_obj = json.loads(line)
                 except ValueError:
                     ev = {"ts": time.time(), "kind": "event", "text": line[:400]}
-                    rt.events.append(ev)
+                    rt.record_event(ev)
                     await self.broadcast({"type": "slot_event", "slot_id": rt.slot_id, "event": ev})
                     continue
 
                 parsed = opencode_ops.parse_opencode_event(ev_obj)
                 if parsed["session_id"]:
-                    rt.thread_id = parsed["session_id"]
+                    self.remember_thread(rt, parsed["session_id"])
                 if parsed["usage"]:
                     rt.usage["input_tokens"] = rt.usage.get("input_tokens", 0) + parsed["usage"].get("input_tokens", 0)
                     rt.usage["output_tokens"] = rt.usage.get("output_tokens", 0) + parsed["usage"].get("output_tokens", 0)
@@ -1391,66 +1979,37 @@ class SwarmHub:
                     if parsed["kind"] == "assistant":
                         msg_parts.append(parsed["text"])
                     ev = {"ts": time.time(), "kind": parsed["kind"], "text": parsed["text"]}
-                    rt.events.append(ev)
+                    rt.record_event(ev)
                     await self.broadcast({"type": "slot_event", "slot_id": rt.slot_id, "event": ev})
 
             rc = await proc.wait()
+            rt.process = None
             await err_task
             rt.exit_code = rc
             rt.last_message = "\n\n".join(p.strip() for p in msg_parts if p.strip()).strip()
             if rt.status != "stopped":
                 rt.status = "done" if rc == 0 else "error"
 
-            proj = self.active_project()
-            if rt.status == "done" and (proj.get("quality_gates") or []):
+            proj = db.get_project(project_id) or {}
+            if rt.status == "done" and sandbox != "read-only" and (proj.get("quality_gates") or []):
                 gates = await asyncio.get_running_loop().run_in_executor(
                     None, run_quality_gates, eff_cwd, proj["quality_gates"]
                 )
                 rt.quality_gates = gates
                 summary_g = " | ".join(f"{'OK' if g['ok'] else 'FAIL'} {g['command']}" for g in gates)
                 ev_g = {"ts": time.time(), "kind": "system", "text": f"Quality Gates: {summary_g}"}
-                rt.events.append(ev_g)
+                rt.record_event(ev_g)
                 await self.broadcast({"type": "slot_event", "slot_id": rt.slot_id, "event": ev_g})
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - finalize failed runs even for unexpected provider errors
             rt.status = "error"
             rt.exit_code = 1
-            rt.events.append({"ts": time.time(), "kind": "stderr", "text": f"Excepción OpenCode: {exc}"})
+            rt.record_event({"ts": time.time(), "kind": "stderr", "text": f"Excepción OpenCode: {exc}"})
         finally:
-            rt.process = None
-            rt.finished_at = time.time()
-            db.save_run(
-                {
-                    "run_id": rt.run_id,
-                    "project_id": project_id,
-                    "mission_id": rt.mission_id,
-                    "slot_id": rt.slot_id,
-                    "thread_id": rt.thread_id,
-                    "model": rt.active_model,
-                    "effort": rt.active_effort,
-                    "routing_reason": rt.routing_reason,
-                    "status": rt.status,
-                    "exit_code": rt.exit_code,
-                    "input_tokens": rt.usage.get("input_tokens", 0),
-                    "output_tokens": rt.usage.get("output_tokens", 0),
-                    "cwd": rt.cwd,
-                    "worktree_path": rt.worktree_path,
-                    "worktree_branch": rt.worktree_branch,
-                    "base_sha": rt.base_sha,
-                    "quality_gates_json": json.dumps(rt.quality_gates, ensure_ascii=False),
-                    "prompt": rt.prompt[:2000],
-                    "last_message": rt.last_message[:12000],
-                    "started_at": rt.started_at,
-                    "finished_at": rt.finished_at,
-                }
-            )
-            if rt.kanban_id:
-                db.update_kanban_fields(rt.kanban_id, column_name=("review" if rt.status == "done" else "backlog"))
-            if rt.status == "done":
-                send_desktop_notify(f"{scfg['code']} · {scfg['name']} terminó", (rt.last_message or "Listo")[:120])
-            if rt.done_event:
-                rt.done_event.set()
-            await self.broadcast({"type": "state", "state": self.snapshot()})
+            if err_task and not err_task.done():
+                err_task.cancel()
+                await asyncio.gather(err_task, return_exceptions=True)
 
+    @_managed_run
     async def _run_codex(
         self,
         rt: SlotRuntime,
@@ -1468,44 +2027,17 @@ class SwarmHub:
         last_msg_file = RUNS_DIR / f"slot-{rt.slot_id}-{rt.run_id}-last.md"
         is_ollama = scfg.get("provider") == "ollama"
 
-        if resume_tid:
-            cmd = [CODEX_BIN, "exec", "resume", "--json", "--skip-git-repo-check", "-o", str(last_msg_file)]
-            if model:
-                cmd.extend(["-m", model])
-            if effort in VALID_EFFORTS:
-                cmd.extend(["-c", f'model_reasoning_effort="{effort}"'])
-            for img in images:
-                cmd.extend(["-i", img])
-            cmd.extend([resume_tid, "-"])
-        else:
-            cmd = [
-                CODEX_BIN,
-                "exec",
-                "--json",
-                "-C",
-                str(eff_cwd),
-                "-s",
-                sandbox,
-                "--skip-git-repo-check",
-                "-o",
-                str(last_msg_file),
-            ]
-            if is_ollama:
-                cmd.extend(["--oss", "--local-provider", "ollama"])
-            if model:
-                cmd.extend(["-m", model])
-            if not is_ollama and effort in VALID_EFFORTS:
-                cmd.extend(["-c", f'model_reasoning_effort="{effort}"'])
-            for img in images:
-                cmd.extend(["-i", img])
-            cmd.append("-")
+        cmd = codex_command(
+            self.config, project_id, eff_cwd, sandbox, last_msg_file,
+            model, effort, images, resume_tid, is_ollama,
+        )
 
         env = os.environ.copy()
         if not is_ollama:
             env["CODEX_HOME"] = str(profile_dir(rt.slot_id))
         env["NO_COLOR"] = "1"
 
-        stderr_chunks: list[str] = []
+        quota_error = False
         try:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
@@ -1523,6 +2055,7 @@ class SwarmHub:
                 proc.stdin.close()
 
             async def read_stdout() -> None:
+                nonlocal quota_error
                 assert proc.stdout is not None
                 while True:
                     line = await _readline_unlimited(proc.stdout)
@@ -1533,19 +2066,20 @@ class SwarmHub:
                         continue
                     ev, meta = parse_codex_jsonl(raw)
                     if ev.get("kind") == "stderr":
-                        stderr_chunks.append(ev.get("text", ""))
+                        quota_error = quota_error or is_quota_error(ev.get("text", ""))
                     if meta.get("model"):
                         rt.active_model = meta["model"]
                     if meta.get("thread_id"):
-                        rt.thread_id = meta["thread_id"]
+                        self.remember_thread(rt, meta["thread_id"])
                     if meta.get("usage"):
                         rt.usage = meta["usage"]
-                    rt.events.append(ev)
+                    rt.record_event(ev)
                     if ev.get("kind") == "assistant" and ev.get("text"):
                         rt.last_message = ev["text"]
                     await self.broadcast({"type": "slot_event", "slot_id": rt.slot_id, "event": ev})
 
             async def read_stderr() -> None:
+                nonlocal quota_error
                 assert proc.stderr is not None
                 while True:
                     line = await _readline_unlimited(proc.stderr)
@@ -1554,13 +2088,14 @@ class SwarmHub:
                     raw = line.decode("utf-8", errors="replace").strip()
                     if not raw:
                         continue
-                    stderr_chunks.append(raw)
+                    quota_error = quota_error or is_quota_error(raw)
                     ev = {"ts": time.time(), "kind": "stderr", "text": raw}
-                    rt.events.append(ev)
+                    rt.record_event(ev)
                     await self.broadcast({"type": "slot_event", "slot_id": rt.slot_id, "event": ev})
 
             await asyncio.gather(read_stdout(), read_stderr())
             rc = await proc.wait()
+            rt.process = None
             rt.exit_code = rc
             if last_msg_file.exists():
                 txt = last_msg_file.read_text(encoding="utf-8", errors="replace").strip()
@@ -1569,98 +2104,50 @@ class SwarmHub:
             if rt.status != "stopped":
                 rt.status = "done" if rc == 0 else "error"
 
-            # Auto-failover on quota / 429 errors
-            if rt.status == "error" and allow_failover and is_quota_error("\n".join(stderr_chunks)):
-                rt.cooldown_until = time.time() + 900  # 15 min cooldown
-                fb_slot = self.find_failover_slot(rt.slot_id)
-                if fb_slot:
-                    rt.failover_to = fb_slot
-                    rt.events.append(
-                        {
-                            "ts": time.time(),
-                            "kind": "system",
-                            "text": f"Cuota/429 detectada → cooldown 15m y failover automático a Slot {fb_slot}.",
-                        }
-                    )
-                    send_desktop_notify(
-                        f"Failover automático · {scfg['code']} → Slot {fb_slot}",
-                        "Cuota/429 detectada; reasignando tarea sin interrupción.",
-                    )
-                    asyncio.create_task(
-                        self.dispatch_slot(
-                            slot_id=fb_slot,
-                            prompt=prompt,
-                            cwd=rt.cwd,
-                            use_worktree=bool(rt.worktree_path),
-                            images=images,
-                            sandbox=sandbox,
-                            auto_route=True,
-                            allow_failover=False,
-                            mission_id=rt.mission_id,
-                            kanban_id=rt.kanban_id,
+            if rt.status == "error" and quota_error:
+                rt.cooldown_until = time.time() + 900
+                # A fresh worktree would lose the current run's uncommitted files.
+                # Keep ownership with the original slot for explicit recovery.
+                if rt.worktree_path:
+                    rt.last_message = "Cuota agotada. Se conservó el worktree original para continuar la tarea."
+                elif allow_failover:
+                    fb_slot = self.find_failover_slot(rt.slot_id, sandbox=sandbox)
+                    if fb_slot:
+                        # Wait for dispatch acknowledgement, not task completion. A rejected
+                        # dispatch must not leave Kanban waiting on a nonexistent run.
+                        await self.dispatch_slot(
+                            slot_id=fb_slot, prompt=rt.prompt, cwd=rt.cwd, images=images,
+                            sandbox=sandbox, allow_failover=False, mission_id=rt.mission_id,
+                            kanban_id=rt.kanban_id, project_id=project_id,
                         )
-                    )
-        except Exception as exc:
+                        rt.failover_to = fb_slot
+                        rt.last_message = f"Cuota agotada. Tarea reasignada al slot {fb_slot}."
+                        rt.record_event({"ts": time.time(), "kind": "system", "text": rt.last_message})
+                        send_desktop_notify(scfg["code"], rt.last_message)
+        except Exception as exc:  # noqa: BLE001 - finalize failed runs even for unexpected provider errors
             rt.status = "error"
-            rt.events.append({"ts": time.time(), "kind": "stderr", "text": f"Excepción: {exc}"})
-        finally:
-            rt.process = None
-            rt.finished_at = time.time()
-            db.save_run(
-                {
-                    "run_id": rt.run_id,
-                    "project_id": project_id,
-                    "mission_id": rt.mission_id,
-                    "slot_id": rt.slot_id,
-                    "thread_id": rt.thread_id,
-                    "model": rt.active_model,
-                    "effort": rt.active_effort,
-                    "routing_reason": rt.routing_reason,
-                    "status": rt.status,
-                    "exit_code": rt.exit_code,
-                    "input_tokens": rt.usage.get("input_tokens", 0),
-                    "output_tokens": rt.usage.get("output_tokens", 0),
-                    "cwd": rt.cwd,
-                    "worktree_path": rt.worktree_path,
-                    "worktree_branch": rt.worktree_branch,
-                    "base_sha": rt.base_sha,
-                    "quality_gates_json": json.dumps(rt.quality_gates, ensure_ascii=False),
-                    "prompt": rt.prompt[:2000],
-                    "last_message": rt.last_message[:12000],
-                    "started_at": rt.started_at,
-                    "finished_at": rt.finished_at,
-                }
-            )
-            if rt.kanban_id and not rt.failover_to:
-                next_col = "review" if rt.status == "done" else "backlog"
-                db.update_kanban_fields(rt.kanban_id, column_name=next_col)
-            if rt.status == "done":
-                send_desktop_notify(
-                    f"{scfg['code']} · {scfg['name']} terminó",
-                    f"{rt.active_model} ({rt.active_effort}) — {(rt.last_message or 'Listo')[:120]}",
-                )
-            elif rt.status == "error" and not rt.failover_to:
-                send_desktop_notify(f"{scfg['code']} falló", f"Exit {rt.exit_code}", urgency="critical")
-            if rt.done_event:
-                rt.done_event.set()
-            await self.broadcast({"type": "state", "state": self.snapshot()})
+            rt.record_event({"ts": time.time(), "kind": "stderr", "text": f"Excepción: {exc}"})
 
     async def stop_slot(self, slot_id: int) -> dict[str, Any]:
         rt = self.runtimes.get(slot_id)
         if not rt:
             raise HTTPException(status_code=404, detail="Slot no existe")
-        if rt.process is not None and rt.process.returncode is None:
+        task, done = rt.task, rt.done_event
+        if rt.process is not None and (task is None or task.done()):
+            await _terminate_process(rt.process)
+            if rt.process.returncode is not None:
+                rt.process = None
+        if rt.status == "running" or (task and not task.done() and done and not done.is_set()):
             rt.status = "stopped"
-            try:
-                rt.process.terminate()
-                await asyncio.wait_for(rt.process.wait(), timeout=3)
-            except Exception:
-                try:
-                    rt.process.kill()
-                except Exception:
-                    pass
-            rt.events.append({"ts": time.time(), "kind": "system", "text": "Detenido por el supervisor."})
-            await self.broadcast({"type": "slot_update", "slot": rt.to_public()})
+            rt.record_event({"ts": time.time(), "kind": "system", "text": "Detenido por el supervisor."})
+            if task and not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+            if done and not done.is_set() and rt.done_event is done:
+                # A task cancelled before its first instruction has no finally block.
+                await _terminate_process(rt.process)
+                rt.exit_code = -1
+                await _finish_run(self, rt, self.get_slot_cfg(slot_id), rt.project_id)
         return {"slot_id": slot_id, "status": rt.status}
 
     async def run_pipeline(
@@ -1702,6 +2189,15 @@ class SwarmHub:
             db.save_pipeline(pipe)
             await self.broadcast({"type": "state", "state": self.snapshot()})
 
+        async def _wait_stage(sid: int) -> None:
+            runtime = self.runtimes[sid]
+            signal = runtime.done_event
+            if signal is None or runtime.mission_id != pid:
+                raise RuntimeError("La etapa perdió su unidad asignada")
+            await signal.wait()
+            if runtime.done_event is not signal or runtime.status != "done":
+                raise RuntimeError(f"Etapa interrumpida en la unidad {sid}. Revisa su resultado y worktree.")
+
         async def _run_qa(wt: str, base_sha: str | None, gates_res: list[dict[str, Any]]) -> str:
             diff_info = git_ops.get_full_diff(Path(wt), base_sha) if wt else {"diff": ""}
             diff_snippet = (diff_info.get("diff") or "(sin diff)")[:10000]
@@ -1722,11 +2218,11 @@ class SwarmHub:
                 cwd=wt or cwd,
                 use_worktree=False,
                 sandbox="read-only",
+                allow_failover=False,
                 mission_id=pid,
+                project_id=proj["id"],
             )
-            await self.runtimes[qa_slot].done_event.wait()
-            if self.runtimes[qa_slot].status != "done":
-                return "UNKNOWN"
+            await _wait_stage(qa_slot)
             return parse_qa_verdict(self.runtimes[qa_slot].last_message)
 
         async def _exec() -> None:
@@ -1744,9 +2240,11 @@ class SwarmHub:
                     use_worktree=False,
                     sandbox="read-only",
                     images=images,
+                    allow_failover=False,
                     mission_id=pid,
+                    project_id=proj["id"],
                 )
-                await self.runtimes[planner_slot].done_event.wait()
+                await _wait_stage(planner_slot)
                 plan_text = self.runtimes[planner_slot].last_message
                 if self.runtimes[planner_slot].status != "done" or not plan_text:
                     raise RuntimeError("Etapa 1 (Plan) no completó correctamente")
@@ -1764,11 +2262,11 @@ class SwarmHub:
                     cwd=cwd,
                     use_worktree=True,
                     images=images,
+                    allow_failover=False,
                     mission_id=pid,
+                    project_id=proj["id"],
                 )
-                await self.runtimes[builder_slot].done_event.wait()
-                if self.runtimes[builder_slot].status != "done":
-                    raise RuntimeError("Etapa 2 (Implementación) falló")
+                await _wait_stage(builder_slot)
 
                 wt = self.runtimes[builder_slot].worktree_path or cwd
                 bsha = self.runtimes[builder_slot].base_sha
@@ -1805,9 +2303,11 @@ class SwarmHub:
                         cwd=wt,
                         reuse_existing_worktree=True,
                         resume=bool(self.runtimes[builder_slot].thread_id),
+                        allow_failover=False,
                         mission_id=pid,
+                        project_id=proj["id"],
                     )
-                    await self.runtimes[builder_slot].done_event.wait()
+                    await _wait_stage(builder_slot)
                     if gates_cmds:
                         gates_res = await loop.run_in_executor(None, run_quality_gates, Path(wt), gates_cmds)
                         self.runtimes[builder_slot].quality_gates = gates_res
@@ -1831,7 +2331,7 @@ class SwarmHub:
                         f"Veredicto QA: {verdict}",
                         urgency="critical",
                     )
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - finalize failed runs even for unexpected provider errors
                 pipe["status"] = "error"
                 pipe["stage"] = f"Error: {exc}"
                 send_desktop_notify(f"Pipeline con error · {title}", str(exc), urgency="critical")
@@ -1883,7 +2383,7 @@ def parse_codex_jsonl(raw: str) -> tuple[dict[str, Any], dict[str, Any]]:
         in_tok = int(usage.get("input_tokens", 0))
         out_tok = int(usage.get("output_tokens", 0))
         meta["usage"] = {"input_tokens": in_tok, "output_tokens": out_tok}
-        return {"ts": now, "kind": "system", "text": f"Turno completado (in:{in_tok} · out:{out_tok} tokens)"}, meta
+        return {"ts": now, "kind": "system", "text": f"Uso acumulado de conversación (in:{in_tok} · out:{out_tok} tokens)"}, meta
     return {"ts": now, "kind": "event", "text": ev_type}, meta
 
 
@@ -1897,22 +2397,103 @@ def read_eter_theme() -> dict[str, str]:
 
 
 hub = SwarmHub()
+fairy_ops = fairy_control.Control(hub,CONFIG_ROOT,CODEX_BIN,profile_dir,read_slot_quota,is_recipe_worker_busy)
+rounds = fairy_rounds.Rounds(fairy_ops, Path.home() / "proyectos/fairy-mando")
+
+
+async def clean_temporary_attachments():
+    while True:
+        try:
+            await asyncio.to_thread(db.cleanup_attachments, time.time())
+        except (sqlite3.Error, OSError, ValueError):
+            hierarchy.log.exception("Could not clean expired attachments")
+        await asyncio.sleep(300)
+
+
+async def refresh_dashboard_quotas():
+    # Ephemeral turns do not update the historic session files.
+    while True:
+        try:
+            if hub.clients or not fairy_ops.last:
+                await fairy_ops.refresh()
+                if (chat_access._last_status or {}).get("connected"):
+                    await chat_access.claude_quota.refresh(chat_access._run)
+                if hub.clients:
+                    await hub.broadcast({"type": "state", "state": hub.snapshot()})
+        except Exception:  # noqa: BLE001 - preserve periodic refresh after a failed update
+            hierarchy.log.warning("No se pudieron actualizar las cuotas.")
+        await asyncio.sleep(120)
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    asyncio.create_task(hub.refresh_auth())
-    yield
-    hub.previews.stop_all()
+    # A second local server must never mark a live server's jobs as interrupted.
+    with db.DB_PATH.with_suffix(".server.lock").open("a") as owner:
+        fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        db.recover_interrupted()
+        chat_dir = Path.home() / ".config" / "eter-swarm"
+        if db.DB_PATH == chat_dir / "swarm.db":
+            backups = sorted(chat_dir.glob("respaldo-*/swarm.db"),
+                             key=lambda path: path.stat().st_mtime, reverse=True)
+            for backup in backups:
+                try:
+                    await asyncio.to_thread(chat_recovery.recover_backups, [backup])
+                except (OSError, sqlite3.Error):
+                    hierarchy.log.exception("No se pudo recuperar el respaldo %s", backup.parent.name)
+        budget = float(hub.config.get("opencode_go_monthly_usd") or 60.0)
+        await asyncio.to_thread(opencode_ops.read_opencode_go_usage, monthly_budget_usd=budget)
+
+        # Legacy autonomous queues cannot grant human approval.
+        hub.coordinator.recover()
+        auth = asyncio.create_task(hub.refresh_auth())
+        quotas = asyncio.create_task(refresh_dashboard_quotas())
+        cleanup = asyncio.create_task(clean_temporary_attachments())
+        reminders = asyncio.create_task(odyssey_api.clock(hub))
+        routines = asyncio.create_task(minion_routines.clock(hub))
+        try:
+            yield
+        finally:
+            await hub.close_remote()
+            auth.cancel()
+            cleanup.cancel()
+            quotas.cancel()
+            reminders.cancel()
+            routines.cancel()
+            await asyncio.gather(auth, cleanup, quotas, reminders, routines, return_exceptions=True)
+            try:
+                await hub.coordinator.shutdown()
+            finally:
+                hub.previews.stop_all()
 
 
-app = FastAPI(title=".eter Swarm Mission Control — Phase 3 Studio", lifespan=lifespan)
+app = FastAPI(title=".eter Swarm · IA Leader", lifespan=lifespan)
+
+
+
+agent_registry.register(app, hub, save_config, CONFIG_ROOT, profile_dir, CODEX_BIN, check_slot_auth, is_recipe_worker_busy)
+odyssey_api.register(app, hub)
+
+
+# Keep a clear failure for outdated clients rather than running unreviewed actions.
+@app.post("/api/dispatch", include_in_schema=False)
+@app.post("/api/slots/{slot_id}/dispatch", include_in_schema=False)
+@app.post("/api/slots/{slot_id}/diff-feedback", include_in_schema=False)
+@app.post("/api/missions", include_in_schema=False)
+@app.post("/api/pipeline", include_in_schema=False)
+@app.post("/api/kanban/run-ready", include_in_schema=False)
+@app.post("/api/kanban/{task_id}/launch", include_in_schema=False)
+@app.post("/api/supervisor/reply", include_in_schema=False)
+async def legacy_dispatch_disabled():
+    raise HTTPException(409, "Solicita el plan al IA Leader en el chat y aprueba su versión vigente.")
 
 
 @app.middleware("http")
 async def _no_stale_static_cache(request: Request, call_next):
     response = await call_next(request)
-    if request.url.path == "/" or request.url.path.startswith("/static/"):
+    if request.url.path.startswith("/static/assets/"):
+        # Large local fonts and backgrounds have Starlette ETags for revalidation.
+        response.headers["Cache-Control"] = "private, max-age=3600"
+    elif request.url.path == "/" or request.url.path.startswith("/static/"):
         response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
     return response
 
@@ -1940,41 +2521,8 @@ class BrandingReq(BaseModel):
     supervisor_handle: str | None = None
 
 
-class DispatchReq(BaseModel):
-    prompt: str = Field(..., min_length=1)
-    cwd: str | None = None
-    use_worktree: bool = False
-    resume: bool = False
-    images: list[str] = Field(default_factory=list)
-    model: str | None = None
-    effort: str | None = None
-    sandbox: str | None = None
-    auto_route: bool = True
-
-
-class MissionReq(BaseModel):
-    title: str = "Misión Swarm"
-    mode: str = "broadcast"
-    cwd: str | None = None
-    use_worktree: bool = False
-    auto_route: bool = True
-    images: list[str] = Field(default_factory=list)
-    slots: list[int] = Field(default_factory=lambda: [1, 3, 4, 5])
-    prompt: str = ""
-    per_slot_prompts: dict[str, str] = Field(default_factory=dict)
-
-
-class DiffFeedbackReq(BaseModel):
-    feedback: str = Field(..., min_length=1)
-
-
 class ApplyPatchReq(BaseModel):
     commit_message: str | None = None
-
-
-class UploadImageReq(BaseModel):
-    filename: str = "captura.png"
-    data_url: str
 
 
 class KanbanCreateReq(BaseModel):
@@ -2014,21 +2562,31 @@ class DocWriteReq(BaseModel):
     content: str
 
 
+AttachmentKey = Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]
+
+
 class ChatReq(BaseModel):
-    message: str = Field(..., min_length=1)
-    slots: list[int] = Field(default_factory=lambda: [1])
-    resume: bool = False
-    images: list[str] = Field(default_factory=list)
-    web_mode: str = "auto"
-    auto_learn: bool = True
-    cognitive_mode: str = "auto"
+    chat_model: str | None = Field(default=None, min_length=1, max_length=160)
+    chat_effort: str | None = Field(default=None, min_length=1, max_length=40)
+    agent_id: agent_registry.AgentId | None = None
+    model_config = {"extra": "forbid", "strict": True}
+    project_id: str | None = None
+    message: str = Field(..., min_length=1, max_length=100000)
+    action: Literal["message", "approve"] = "message"
+    mode: Literal["chat", "agent"] = "agent"
+    thread_id: str = "main"
+    plan_id: str | None = None
+    revision: int | None = Field(default=None, ge=1)
+    allow_write: bool = False
+    allow_network: bool = False
+    allow_admin: bool = False
+    images: list[str] = Field(default_factory=list, max_length=8)
+    attachment_ids: list[AttachmentKey] = Field(default_factory=list, max_length=attachments.MAX_FILES)
+    send_key: AttachmentKey | None = None
 
 
-class SupervisorReplyReq(BaseModel):
-    content: str = Field(..., min_length=1)
-    inbox_id: str | None = None
-    save_as_rule: bool = False
-    rule_topic: str | None = None
+class CancelReq(BaseModel):
+    project_id: str
 
 
 class GeminiKeyReq(BaseModel):
@@ -2059,17 +2617,6 @@ class PreviewStartReq(BaseModel):
 
 class CustomThemeReq(BaseModel):
     overrides: dict[str, str] = Field(default_factory=dict)
-
-
-class PipelineReq(BaseModel):
-    title: str = "Pipeline 3-Etapas"
-    goal: str = Field(..., min_length=1)
-    cwd: str | None = None
-    planner_slot: int = 1
-    builder_slot: int = 3
-    qa_slot: int = 4
-    images: list[str] = Field(default_factory=list)
-    quality_gates: list[str] | None = None
 
 
 class SettingsReq(BaseModel):
@@ -2182,6 +2729,8 @@ async def api_projects_patch(project_id: str, req: ProjectPatchReq) -> dict[str,
         raise HTTPException(status_code=404, detail="Proyecto no encontrado")
     if req.name is not None:
         proj["name"] = req.name.strip()
+    if req.cwd is not None and hub.coordinator.active(project_id) and req.cwd != proj["cwd"]:
+        raise HTTPException(409, "No cambies de carpeta durante una misión.")
     if req.cwd is not None:
         proj["cwd"] = str(Path(req.cwd).expanduser())
     if req.quality_gates is not None:
@@ -2201,6 +2750,9 @@ async def api_projects_patch(project_id: str, req: ProjectPatchReq) -> dict[str,
 async def api_projects_delete(project_id: str) -> dict[str, Any]:
     if project_id == db.DEFAULT_PROJECT_ID:
         raise HTTPException(status_code=400, detail="No se puede borrar el proyecto base")
+    if hub.coordinator.active(project_id):
+        raise HTTPException(409, "Cancela la misión antes de borrar el proyecto.")
+    hub.coordinator.flows.pop(project_id, None)
     db.delete_project(project_id)
     if hub.config.get("active_project_id") == project_id:
         hub.config["active_project_id"] = db.DEFAULT_PROJECT_ID
@@ -2236,28 +2788,6 @@ async def api_custom_theme(req: CustomThemeReq) -> dict[str, Any]:
     return {"ok": True, "custom_theme": cleaned}
 
 
-def _call_gemini_supervisor_sync(api_key: str, model: str, system_prompt: str, prompt: str) -> str:
-    """Optional live Gemini API call for UNIT-00 · Antigravity Supervisor when GEMINI_API_KEY is set."""
-    import urllib.request
-
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
-    payload = {
-        "system_instruction": {"parts": [{"text": system_prompt}]},
-        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-    }
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        method="POST",
-        headers={"Content-Type": "application/json"},
-    )
-    with urllib.request.urlopen(req, timeout=45.0) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-    cands = data.get("candidates") or []
-    parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
-    return "".join(p.get("text", "") for p in parts).strip()
-
-
 MENTION_RE = re.compile(r"@([a-zA-Z0-9_-]+)")
 
 
@@ -2266,7 +2796,7 @@ def parse_chat_mentions(
     slots_cfg: list[dict[str, Any]],
     branding: dict[str, Any] | None = None,
 ) -> list[int]:
-    """Parse @mentions in a Chat Estudio message into ordered unique slot IDs (0=Supervisor, 1..6=Units)."""
+    """Parse @mentions in a Chat Estudio message into ordered unique slot IDs (0=Supervisor, 1..7=Units)."""
     aliases: dict[str, list[int]] = {
         "antigravity": [0],
         "supervisor": [0],
@@ -2346,185 +2876,243 @@ def parse_chat_mentions(
     return found
 
 
-@app.post("/api/chat")
-async def api_chat_send(req: ChatReq) -> dict[str, Any]:
-    proj = hub.active_project()
-    pid = proj["id"]
-    branding = hub.config.get("branding") or DEFAULT_BRANDING
-    user_label = branding.get("user_name") or "Eter"
-    sup_label = branding.get("supervisor_name") or "Antigravity"
-    prev_msgs = db.list_chat_messages(pid, 24)[-10:]
-    raw_msg = req.message.strip()
-    user_msg = db.add_chat_message(
-        {
-            "id": uuid.uuid4().hex[:10],
-            "project_id": pid,
-            "role": "user",
-            "slot_id": None,
-            "content": raw_msg,
-            "images": req.images,
-        }
+@app.get("/api/chat/{message_id}/content")
+async def api_chat_content(message_id: str, project_id: str) -> dict[str, str]:
+    if project_id not in (chat_access.GENERAL,hub.active_project()["id"]):
+        raise HTTPException(409, "El proyecto activo cambió")
+    content = db.chat_content(project_id, message_id)
+    if content is None:
+        raise HTTPException(404, "Mensaje no disponible")
+    return {"content": content}
+
+
+ATTACHMENT_COOKIE = "swarm_attachment_session"
+
+
+def attachment_owner(request: Request | None):
+    token = request.cookies.get(ATTACHMENT_COOKIE, "") if request else ""
+    if re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
+        owner = hashlib.sha256(token.encode()).hexdigest()
+        if db.has_attachment_session(owner):
+            return owner
+    raise HTTPException(401, "Abre una sesión del compositor para usar adjuntos.")
+
+
+remote_service.register(app, hub, save_config, attachment_owner)
+mobile_approval.register(app, attachment_owner)
+chat_access.register(app, attachment_owner)
+
+
+@app.get("/api/chat/models/{sid}")
+async def chat_models(sid: int):
+    return {"models": await chat_access.model_options(hub, sid)}
+studio_skills.register(app, hub, attachment_owner)
+
+
+@app.get("/api/chat/studio/references/{code}")
+async def reference_sample(code: str, small: bool = False):
+    image = await studio_references.sample(code, small)
+    if not image:
+        raise HTTPException(404, "No se pudo cargar esta referencia.")
+    return Response(image, media_type="image/jpeg", headers={
+        "Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff",
+        "Content-Disposition": f'inline; filename="Referencia-{code}.jpg"',
+    })
+
+
+@app.post("/api/chat/attachment-session")
+async def api_attachment_session(request: Request, response: Response):
+    origin = request.headers.get("origin")
+    if (request.headers.get("x-swarm-session") != "studio"
+            or (origin and origin != f"{request.url.scheme}://{request.url.netloc}")):
+        raise HTTPException(403, "Origen de sesión inválido.")
+    try:
+        attachment_owner(request)
+    except HTTPException:
+        token = secrets.token_urlsafe(32)
+        db.add_attachment_session(hashlib.sha256(token.encode()).hexdigest())
+        response.set_cookie(ATTACHMENT_COOKIE, token, httponly=True, samesite="strict",
+                            secure=request.url.scheme == "https", max_age=30 * attachments.TTL)
+    response.headers["Cache-Control"] = "no-store"
+    return attachments.policy()
+
+
+@app.put("/api/chat/attachments/{upload_key}")
+async def api_put_attachment(upload_key: AttachmentKey, project_id: str, request: Request):
+    owner = attachment_owner(request)
+    if project_id not in (chat_access.GENERAL,hub.active_project()["id"]):
+        raise HTTPException(409, "El proyecto activo cambió.")
+    name = attachments.filename(unquote(request.headers.get("x-file-name", "")))
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > attachments.MAX_BYTES:
+            raise HTTPException(413, "El archivo supera los 12 MB.")
+        body.extend(chunk)
+    data = bytes(body)
+    mime = await asyncio.to_thread(attachments.media_type, name, data)
+    try:
+        return db.store_attachment(file_id=uuid.uuid4().hex, project_id=project_id, owner=owner,
+                                   upload_key=upload_key, name=name, media_type=mime, content=data,
+                                   ttl=attachments.TTL, quota=3 * attachments.MAX_FILES)
+    except (ValueError, OverflowError) as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@app.delete("/api/chat/attachments/{upload_key}")
+async def api_discard_attachment(upload_key: AttachmentKey, project_id: str, request: Request):
+    db.discard_attachment(project_id, attachment_owner(request), upload_key)
+    return {"ok": True}
+
+
+def attachment_response(file):
+    return Response(file["content"], media_type=file["media_type"], headers={
+        "Content-Security-Policy": "sandbox; default-src 'none'",
+        "Cross-Origin-Resource-Policy": "same-origin",
+        "Content-Disposition": "attachment; filename*=UTF-8''" + quote(file["name"], safe=""),
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+    })
+
+
+async def chat_preview(file_id, owner, small, general=False):
+    try:
+        image = await chat_media.preview(chat_access.GENERAL if general else hub.active_project()["id"], file_id, owner, small)
+    except ValueError as exc:
+        raise HTTPException(415, "No se puede mostrar esta imagen.") from exc
+    if image is None:
+        raise HTTPException(404, "Imagen no disponible en esta conversación.")
+    return Response(image, media_type="image/jpeg", headers={
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Cross-Origin-Resource-Policy": "same-origin",
+    })
+
+
+@app.get("/api/chat/attachments/{file_id}/preview")
+async def api_attachment_preview(file_id: AttachmentKey, request: Request, small: bool = False, general: bool=False):
+    return await chat_preview(file_id, attachment_owner(request), small, general)
+
+
+@app.get("/api/chat/deliveries/{file_id}/preview")
+async def api_delivery_preview(file_id: AttachmentKey, small: bool = False, general: bool=False):
+    return await chat_preview(file_id, None, small, general)
+
+
+@app.get("/api/chat/deliveries/{file_id}/file")
+async def api_chat_delivery(file_id: AttachmentKey, general: bool=False):
+    pid = chat_access.GENERAL if general else hub.active_project()["id"]
+    file = await asyncio.to_thread(db.read_delivery, pid, file_id)
+    if file is None:
+        raise HTTPException(404, "Archivo no disponible en esta conversación.")
+    # Never render worker-supplied HTML or SVG on the Swarm origin.
+    return attachment_response({**file, "media_type": "application/octet-stream"})
+
+
+@app.get("/api/chat/attachments/{file_id}/file")
+async def api_chat_attachment_file(file_id: AttachmentKey, request: Request, general: bool=False):
+    file = db.read_attachment(file_id, owner=attachment_owner(request))
+    if file is None:
+        raise HTTPException(404, "Adjunto no disponible.")
+    return attachment_response(file)
+
+
+@app.get("/api/missions/{mission_id}/attachments/{file_id}")
+async def api_mission_attachment(mission_id: str, file_id: AttachmentKey, request: Request):
+    scheme, _, token = request.headers.get("authorization", "").partition(" ")
+    if scheme.lower() != "bearer" or not token:
+        raise HTTPException(401, "Se requiere una credencial de unidad.")
+    return attachment_response(hub.coordinator.download_attachment(token, mission_id, file_id))
+
+
+async def _capture_pc_screenshot() -> tuple[str, bytes]:
+    grim = shutil.which("grim")
+    if not grim:
+        raise HTTPException(503, "grim no está instalado para capturar la pantalla.")
+    proc = await asyncio.create_subprocess_exec(
+        grim, "-t", "png", "-",
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
     )
-    await hub.broadcast({"type": "state", "state": hub.snapshot()})
+    try:
+        out, err = await asyncio.wait_for(proc.communicate(), timeout=8)
+    except TimeoutError:
+        proc.kill()
+        await proc.wait()
+        raise HTTPException(504, "Tiempo agotado al capturar la pantalla.") from None
+    if proc.returncode != 0 or not out:
+        detail = (err or b"").decode(errors="ignore").strip()[:160] or "Error al ejecutar grim."
+        raise HTTPException(503, f"No pude capturar la pantalla: {detail}")
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    return f"captura-pc-{stamp}.png", out
 
-    # Build rich multi-agent debate history so every unit sees who said what
-    slot_names = {int(s["id"]): f"{s['code']} · {s['name']}" for s in hub.config["slots"]}
-    slot_names[0] = f"UNIT-00 · {sup_label} Supervisor"
-    history_lines = []
-    for m in prev_msgs:
-        who = f"Tú ({user_label})" if m["role"] == "user" else slot_names.get(m.get("slot_id"), f"Slot {m.get('slot_id')}")
-        history_lines.append(f"{who}: {(m.get('content') or '')[:460]}")
-    chat_prompt = raw_msg
-    if history_lines and not req.resume:
-        chat_prompt = (
-            "Sala de Debate grupal (últimos mensajes):\n"
-            + "\n".join(history_lines)
-            + f"\n\nMensaje actual de {user_label}:\n"
-            + chat_prompt
-            + "\n\nResponde participando en el debate de forma directa y constructiva."
-        )
 
-    # Resolve targets: explicit @mentions ALWAYS take precedence in Debate Room or anywhere!
-    mentioned_slots = parse_chat_mentions(raw_msg, hub.config["slots"], branding=branding)
-    if mentioned_slots:
-        target_slots = mentioned_slots
-    elif req.slots == [-1]:
-        # Sala de Debate without @mention: post as room note without waking any agent
-        return {"ok": True, "user_message": user_msg, "launched": [], "errors": [], "note_only": True}
-    else:
-        target_slots = [int(x) for x in req.slots if int(x) >= 0]
+@app.post("/api/chat")
+async def api_chat_send(req: ChatReq, request: Request = None) -> dict[str, Any]:
+    project = hub.active_project()
+    if req.project_id == chat_access.GENERAL or (req.project_id is None and req.mode=="chat"):
+        if req.mode!="chat":
+            raise HTTPException(422,"El chat general no admite misiones.")
+        project=chat_access.scope()
+        req=req.model_copy(update={"project_id":chat_access.GENERAL})
+    if req.project_id != project["id"]:
+        raise HTTPException(409, "El proyecto activo cambió. Revisa el borrador.")
+    if req.thread_id != odyssey_store.active(project["id"]):
+        raise HTTPException(409, "El hilo activo cambió. Revisa el borrador.")
+    if req.images:
+        raise HTTPException(422, "Vuelve a seleccionar las imágenes en el compositor.")
+    if req.action == "message" and req.message.strip().lower() in ("/captura", "/screenshot"):
+        name, png = await _capture_pc_screenshot()
+        pid, tid = project["id"], req.thread_id
+        user_msg = db.add_chat_message({
+            "id": uuid.uuid4().hex, "project_id": pid, "thread_id": tid,
+            "role": "user", "model": "", "slot_id": None,
+            "cognitive_mode": "CHAT", "content": req.message.strip(), "images": [], "sources": [],
+        })
+        reply_msg = db.add_chat_message({
+            "id": uuid.uuid4().hex, "project_id": pid, "thread_id": tid,
+            "role": "leader", "model": "Captura PC", "slot_id": None,
+            "cognitive_mode": "CHAT", "content": f"Captura actual del escritorio (`{name}`).", "images": [], "sources": [],
+        }, deliveries=[{"name": name, "media_type": "image/png", "content": png}])
+        await hub.broadcast({"type": "chat", "message": user_msg})
+        await hub.broadcast({"type": "chat", "message": reply_msg})
+        await hub.broadcast({"type": "state", "state": hub.snapshot()})
+        return {"ok": True, "captured": True, "file": name}
+    if req.attachment_ids or req.send_key:
+        return await hub.coordinator.submit(project, req, owner=attachment_owner(request))
+    return await hub.coordinator.submit(project, req)
 
-    launched, errors = [], []
-    for sid in target_slots:
-        if int(sid) == 0:
-            # UNIT-00 · Supervisor live event-driven agent / MCP Inbox / optional Gemini Live
-            inbox_item = db.add_supervisor_inbox(
-                {
-                    "id": uuid.uuid4().hex[:10],
-                    "project_id": pid,
-                    "message": raw_msg,
-                    "images": req.images,
-                    "status": "pending",
-                }
-            )
-            send_desktop_notify("UNIT-00 · Antigravity (@antigravity)", f"Eter te mencionó: {raw_msg[:110]}")
-            api_key = os.environ.get("GEMINI_API_KEY") or hub.config.get("gemini_api_key") or ""
-            g_model = hub.config.get("gemini_model") or "gemini-2.5-flash"
 
-            if hub.supervisor_listeners > 0:
-                # Zero-CPU reactive Antigravity agent is connected and waiting right now!
-                hub.supervisor_typing = True
-                hub.supervisor_event.set()
-                await hub.broadcast({"type": "state", "state": hub.snapshot()})
-                launched.append({"slot_id": 0, "mode": "antigravity-live-agent", "inbox_id": inbox_item["id"]})
-            elif api_key:
-                hub.supervisor_typing = True
-                await hub.broadcast({"type": "state", "state": hub.snapshot()})
+class MissionActionReq(BaseModel):
+    model_config = {"extra": "forbid", "strict": True}
+    project_id: str
+    thread_id: str
+    plan_id: str
+    revision: int = Field(ge=1)
 
-                async def _run_gemini_sup(iid: str, p_id: str, prompt_txt: str, key: str, mdl: str) -> None:
-                    loop = asyncio.get_running_loop()
-                    ctx_doc = docs_ops.build_injected_context(p_id, proj["name"], max_chars=2600)
-                    sys_p = (
-                        "Eres UNIT-00 · Antigravity Supervisor dentro de la Sala de Debate de .eter Swarm, dirigiendo a las 6 unidades "
-                        "(UNIT-01..05 Cloud Codex + UNIT-06 Fairy Local). Responde en español, técnico, directo y en Markdown.\n\n"
-                        f"{ctx_doc}"
-                    )
-                    try:
-                        reply_txt = await loop.run_in_executor(None, _call_gemini_supervisor_sync, key, mdl, sys_p, prompt_txt)
-                    except Exception as exc:
-                        reply_txt = f"Error llamando a Gemini Live ({mdl}): {exc}\n\nEl mensaje sigue en tu buzón MCP (`#{iid}`)."
-                    finally:
-                        hub.supervisor_typing = False
-                    db.resolve_supervisor_inbox(iid, reply_txt)
-                    db.add_chat_message(
-                        {
-                            "id": uuid.uuid4().hex[:10],
-                            "project_id": p_id,
-                            "role": "assistant",
-                            "slot_id": 0,
-                            "model": mdl,
-                            "cognitive_mode": "Supervisor Live",
-                            "content": reply_txt,
-                        }
-                    )
-                    await hub.broadcast({"type": "state", "state": hub.snapshot()})
 
-                asyncio.create_task(_run_gemini_sup(inbox_item["id"], pid, chat_prompt, api_key, g_model))
-                launched.append({"slot_id": 0, "mode": "gemini-live", "inbox_id": inbox_item["id"]})
-            else:
-                hub.supervisor_event.set()
-                db.add_chat_message(
-                    {
-                        "id": uuid.uuid4().hex[:10],
-                        "project_id": pid,
-                        "role": "assistant",
-                        "slot_id": 0,
-                        "model": "antigravity-mcp",
-                        "cognitive_mode": "Buzón MCP",
-                        "content": (
-                            f"**Recibido en el buzón de Antigravity Supervisor** (`#{inbox_item['id']}`).\n\n"
-                            "- El escucha en vivo no está activo en este instante, pero tu mensaje quedó en mi buzón MCP.\n"
-                            "- Dime en Antigravity *\"activa escucha Swarm\"* o *\"revisa el buzón\"* para que responda directo aquí."
-                        ),
-                    }
-                )
-                await hub.broadcast({"type": "state", "state": hub.snapshot()})
-                launched.append({"slot_id": 0, "mode": "mcp-inbox", "inbox_id": inbox_item["id"]})
-            continue
+@app.post("/api/orchestration/resume")
+async def resume_mission(req: MissionActionReq, request: Request):
+    attachment_owner(request)
+    project = hub.active_project()
+    if req.project_id != project["id"]:
+        raise HTTPException(409,"El proyecto activo cambió.")
+    return await hub.coordinator.resume(project,req.thread_id,req.plan_id,req.revision)
 
-        try:
-            r = await hub.dispatch_slot(
-                slot_id=int(sid),
-                prompt=chat_prompt,
-                cwd=proj["cwd"],
-                use_worktree=False,
-                resume=req.resume,
-                images=req.images,
-                sandbox="read-only",
-                auto_route=True,
-                web_mode=req.web_mode,
-                auto_learn=req.auto_learn,
-                cognitive_mode=req.cognitive_mode,
-                raw_user_query=raw_msg,
-            )
-            launched.append(r)
 
-            async def _capture_reply(slot_id: int, proj_id: str) -> None:
-                rt = hub.runtimes[slot_id]
-                if rt.done_event:
-                    await rt.done_event.wait()
-                text = (rt.last_message or "").strip() or f"(Estado: {rt.status})"
-                db.add_chat_message(
-                    {
-                        "id": uuid.uuid4().hex[:10],
-                        "project_id": proj_id,
-                        "role": "assistant",
-                        "slot_id": slot_id,
-                        "model": rt.active_model,
-                        "effort": rt.active_effort,
-                        "content": text,
-                        "sources": rt.web_sources,
-                        "learned_id": rt.learned_entry_id,
-                        "cognitive_mode": rt.cognitive_mode,
-                    }
-                )
-                await hub.broadcast({"type": "state", "state": hub.snapshot()})
+@app.post("/api/orchestration/rollback")
+async def rollback_mission(req: MissionActionReq, request: Request):
+    attachment_owner(request)
+    project = hub.active_project()
+    if req.project_id != project["id"] or any(rt.status=="running" for rt in hub.runtimes.values()):
+        raise HTTPException(409,"Comprueba el proyecto activo y espera a que terminen las tareas.")
+    return await hub.coordinator.rollback(project,req.thread_id,req.plan_id,req.revision)
 
-            asyncio.create_task(_capture_reply(int(sid), pid))
-        except HTTPException as exc:
-            errors.append({"slot_id": sid, "error": exc.detail})
-            db.add_chat_message(
-                {
-                    "id": uuid.uuid4().hex[:10],
-                    "project_id": pid,
-                    "role": "assistant",
-                    "slot_id": int(sid),
-                    "model": "aviso",
-                    "content": f"No se pudo enviar a Slot {sid}: {exc.detail}",
-                }
-            )
-            await hub.broadcast({"type": "state", "state": hub.snapshot()})
-    return {"ok": True, "user_message": user_msg, "launched": launched, "errors": errors}
+
+@app.post("/api/orchestration/cancel")
+async def api_cancel_plan(req: CancelReq):
+    if req.project_id not in (chat_access.GENERAL,hub.active_project()["id"]):
+        raise HTTPException(409, "El proyecto activo cambió.")
+    return await hub.coordinator.cancel(req.project_id)
 
 
 @app.get("/api/supervisor/inbox")
@@ -2550,11 +3138,12 @@ async def api_supervisor_wait(timeout: float = 3600.0) -> dict[str, Any]:
                     await asyncio.wait_for(hub.supervisor_event.wait(), timeout=timeout)
                 else:
                     await hub.supervisor_event.wait()
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 return {"ok": True, "timeout": True, "pending": []}
             pending = db.list_supervisor_inbox(10, only_pending=True)
 
-        proj = hub.active_project()
+        proj = db.get_project(pending[0]["project_id"]) if pending else hub.active_project()
+        proj = proj or hub.active_project()
         recent_chat = db.list_chat_messages(proj["id"], 16)[-12:]
         return {
             "ok": True,
@@ -2574,47 +3163,6 @@ async def api_supervisor_wait(timeout: float = 3600.0) -> dict[str, Any]:
     finally:
         hub.supervisor_listeners = max(0, hub.supervisor_listeners - 1)
         await hub.broadcast({"type": "state", "state": hub.snapshot()})
-
-
-@app.post("/api/supervisor/reply")
-async def api_supervisor_reply(req: SupervisorReplyReq) -> dict[str, Any]:
-    """Post an official UNIT-00 · Antigravity Supervisor reply directly into Chat Estudio."""
-    hub.supervisor_typing = False
-    proj = hub.active_project()
-    pid = proj["id"]
-    if req.inbox_id:
-        db.resolve_supervisor_inbox(req.inbox_id, req.content.strip())
-    else:
-        pending = db.list_supervisor_inbox(5, only_pending=True)
-        if pending:
-            db.resolve_supervisor_inbox(pending[0]["id"], req.content.strip())
-
-    learned_id = ""
-    if req.save_as_rule:
-        entry = hub.save_consolidated_knowledge(
-            topic=req.rule_topic or f"Directriz Supervisor: {req.content.strip()[:70]}",
-            summary=req.content.strip(),
-            sources=[],
-            tags="regla,ace,supervisor",
-            origin="antigravity-supervisor",
-        )
-        learned_id = entry["id"]
-
-    msg = db.add_chat_message(
-        {
-            "id": uuid.uuid4().hex[:10],
-            "project_id": pid,
-            "role": "assistant",
-            "slot_id": 0,
-            "model": "Antigravity",
-            "effort": "supervisor",
-            "cognitive_mode": "Supervisor",
-            "learned_id": learned_id,
-            "content": req.content.strip(),
-        }
-    )
-    await hub.broadcast({"type": "state", "state": hub.snapshot()})
-    return {"ok": True, "message": msg, "learned_id": learned_id}
 
 
 @app.post("/api/supervisor/gemini-key")
@@ -2660,7 +3208,7 @@ async def api_knowledge_learn(req: KnowledgeLearnReq) -> dict[str, Any]:
 
     grounding = web_ops.format_fairy_grounding([], sources)
     summary_text = ""
-    if not ollama_ops.is_game_mode_active():
+    if any(s.get("provider") == "ollama" for s in hub.config["slots"]) and not ollama_ops.is_game_mode_active():
         models = ollama_ops.list_local_models()
         if models:
             model_name = models[0]["slug"]
@@ -2679,7 +3227,7 @@ async def api_knowledge_learn(req: KnowledgeLearnReq) -> dict[str, Any]:
                 return "".join(buf).strip()
             try:
                 summary_text = await loop.run_in_executor(None, _synth)
-            except Exception:
+            except Exception:  # noqa: BLE001 - keep the partial synthesis when a provider fails
                 summary_text = ""
     if not summary_text:
         summary_text = "\n".join(f"- **{s['title']}**: {s['snippet']} ({s['url']})" for s in sources[:4])
@@ -2789,11 +3337,13 @@ async def api_chat_pin_decision(req: PinDecisionReq) -> dict[str, Any]:
 
 
 @app.delete("/api/chat")
-async def api_chat_clear() -> dict[str, Any]:
-    proj = hub.active_project()
-    db.clear_chat_messages(proj["id"])
-    await hub.broadcast({"type": "state", "state": hub.snapshot()})
-    return {"ok": True}
+async def api_chat_clear(project_id: str | None = None, thread_id: str = "main") -> dict[str, Any]:
+    proj = chat_access.scope() if project_id==chat_access.GENERAL else hub.active_project()
+    if project_id not in (None,proj["id"]) or thread_id != odyssey_store.active(proj["id"]):
+        raise HTTPException(409, "El hilo activo cambió.")
+    current = await odyssey_api.select_thread(hub, proj["id"], "new",
+        agent_id=odyssey_store.thread_agent(proj["id"], thread_id))
+    return {"ok": True, "active": current}
 
 
 @app.post("/api/slots/{slot_id}/preview/start")
@@ -2802,11 +3352,13 @@ async def api_preview_start(slot_id: int, req: PreviewStartReq | None = None) ->
     if not rt:
         raise HTTPException(status_code=404, detail="Slot no existe")
     proj = hub.active_project()
-    target = rt.worktree_path or rt.cwd or proj["cwd"]
+    target = rt.worktree_path if rt.project_id == proj["id"] and rt.worktree_path else proj["cwd"]
     try:
         info = hub.previews.start(slot_id, target, command=req.command if req else None)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (RuntimeError, OSError) as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     await hub.broadcast({"type": "state", "state": hub.snapshot()})
     return info
 
@@ -2823,17 +3375,20 @@ async def api_state() -> dict[str, Any]:
     return hub.snapshot()
 
 
+@app.get("/api/usage/phases")
+async def api_usage_phases(project_id: str | None = None, mission_id: str | None = None):
+    import mission_insights
+    import usage_meter
+    data=await asyncio.to_thread(usage_meter.summary, project_id, mission_id)
+    if project_id and not mission_id:
+        data["performance"]=await asyncio.to_thread(mission_insights.stats,project_id)
+    return data
+
+
 @app.post("/api/auth/refresh")
 async def api_refresh_auth(slot_id: int | None = None) -> dict[str, Any]:
     await hub.refresh_auth(slot_id)
     return {"ok": True, "slots": {k: v.auth for k, v in hub.runtimes.items()}}
-
-
-@app.post("/api/ollama/unload")
-async def api_ollama_unload() -> dict[str, Any]:
-    loop = asyncio.get_running_loop()
-    unloaded = await loop.run_in_executor(None, ollama_ops.unload_loaded_models)
-    return {"ok": True, "unloaded": unloaded, "message": f"VRAM liberada ({len(unloaded)} modelo(s))"}
 
 
 @app.post("/api/settings")
@@ -2854,7 +3409,7 @@ async def api_settings(req: SettingsReq) -> dict[str, Any]:
 @app.get("/api/opencode/usage")
 async def api_opencode_usage() -> dict[str, Any]:
     budget = float(hub.config.get("opencode_go_monthly_usd") or 60.0)
-    return opencode_ops.read_opencode_go_usage(monthly_budget_usd=budget)
+    return await asyncio.to_thread(opencode_ops.read_opencode_go_usage, monthly_budget_usd=budget)
 
 
 @app.post("/api/branding")
@@ -2873,33 +3428,42 @@ async def api_branding(req: BrandingReq) -> dict[str, Any]:
     return {"ok": True, "branding": branding}
 
 
-@app.post("/api/uploads")
-async def api_upload_image(req: UploadImageReq) -> dict[str, Any]:
-    if "," not in req.data_url or not req.data_url.startswith("data:image/"):
-        raise HTTPException(status_code=400, detail="Solo se aceptan imágenes en data URL")
-    header, b64 = req.data_url.split(",", 1)
-    ext = "jpg" if ("jpeg" in header or "jpg" in header) else ("webp" if "webp" in header else "png")
-    raw = base64.b64decode(b64)
-    if len(raw) > 12 * 1024 * 1024:
-        raise HTTPException(status_code=413, detail="Imagen demasiado grande (máx 12 MB)")
-    fname = f"img-{int(time.time())}-{uuid.uuid4().hex[:6]}.{ext}"
-    out_path = UPLOADS_DIR / fname
-    out_path.write_bytes(raw)
-    return {"ok": True, "path": str(out_path), "url": f"/api/uploads/{fname}", "name": req.filename or fname}
-
-
 @app.get("/api/uploads/{fname}")
 async def api_get_upload(fname: str) -> FileResponse:
-    safe_name = Path(fname).name
-    target = (UPLOADS_DIR / safe_name).resolve()
-    if not str(target).startswith(str(UPLOADS_DIR.resolve())) or not target.is_file():
+    target = (UPLOADS_DIR / fname).resolve()
+    if (not re.fullmatch(r"img-[0-9]+-[a-f0-9]{6}\.(jpg|png|webp)", fname)
+            or target.parent != UPLOADS_DIR.resolve() or not target.is_file()):
         raise HTTPException(status_code=404, detail="Imagen no encontrada")
     return FileResponse(target)
+
+
+class ClaudeIdentityReq(BaseModel):
+    model_config = {"extra": "forbid", "strict": True, "str_strip_whitespace": True}
+    name: str = Field(min_length=1, max_length=80)
+    handle: str = Field(min_length=1, max_length=65)
+    role: str = Field(min_length=1, max_length=140)
+
+
+@app.patch("/api/branding/claude")
+async def update_claude_identity(req: ClaudeIdentityReq) -> dict[str, Any]:
+    handle = req.handle.removeprefix("@").lower()
+    if not re.fullmatch(r"[a-z0-9_-]{1,64}", handle):
+        raise HTTPException(422, "Usa letras sin acentos, números, guion o guion bajo para el alias.")
+    if any(handle == slot.get("handle") for slot in hub.config["slots"]) or handle == hub.config.get("branding", {}).get("supervisor_handle"):
+        raise HTTPException(409, "Este alias ya está en uso.")
+    agent_registry.check_handle(hub, handle, chat_access.CLAUDE)
+    identity = {"name": req.name, "handle": handle, "role": req.role}
+    save_config({**hub.config, "claude_identity": identity})
+    hub.config["claude_identity"] = identity
+    await hub.broadcast({"type": "state", "state": hub.snapshot()})
+    return {"ok": True, "slot": chat_access.claude_identity(hub)}
 
 
 @app.patch("/api/slots/{slot_id}")
 async def api_update_slot(slot_id: int, req: SlotUpdateReq) -> dict[str, Any]:
     scfg = hub.get_slot_cfg(slot_id)
+    if req.handle and agent_registry.agents(hub):
+        agent_registry.check_handle(hub, re.sub(r"[^a-zA-Z0-9_-]+", "", req.handle), slot_id)
     for field_name in ("name", "handle", "role", "specialty", "model", "effort", "sandbox", "accent", "reserved"):
         val = getattr(req, field_name)
         if val is not None:
@@ -2925,53 +3489,13 @@ async def api_slot_login(slot_id: int) -> dict[str, Any]:
     if not kitty:
         raise HTTPException(status_code=500, detail="kitty no encontrado; corre: eter-swarm login " + str(slot_id))
     cmd = (
-        f'echo "=== Login .eter Swarm · {scfg["code"]} ({scfg["name"]}) ===";'
+        f'echo "=== Login .eter Swarm · {scfg["code"]} ===";'
         f'echo "CODEX_HOME={pdir}";'
         f'CODEX_HOME="{pdir}" "{CODEX_BIN}" login;'
         f'echo ""; echo "Listo. Cierra esta ventana y pulsa Verificar cuentas."'
     )
-    subprocess.Popen([kitty, "--title", f"Swarm Login · {scfg['code']}", "-e", "bash", "-c", cmd])
+    await asyncio.to_thread(subprocess.Popen, [kitty, "--title", f"Swarm Login · {scfg['code']}", "-e", "bash", "-c", cmd])
     return {"ok": True, "message": f"Ventana de login abierta en Kitty para {scfg['code']}"}
-
-
-@app.post("/api/slots/{slot_id}/dispatch")
-async def api_dispatch_slot(slot_id: int, req: DispatchReq) -> dict[str, Any]:
-    cwd = req.cwd or hub.config.get("default_cwd") or str(Path.home())
-    res = await hub.dispatch_slot(
-        slot_id=slot_id,
-        prompt=req.prompt,
-        cwd=cwd,
-        use_worktree=req.use_worktree,
-        resume=req.resume,
-        images=req.images,
-        model=req.model,
-        effort=req.effort,
-        sandbox=req.sandbox,
-        auto_route=req.auto_route,
-    )
-    await hub.broadcast({"type": "state", "state": hub.snapshot()})
-    return res
-
-
-@app.post("/api/slots/{slot_id}/diff-feedback")
-async def api_diff_feedback(slot_id: int, req: DiffFeedbackReq) -> dict[str, Any]:
-    rt = hub.runtimes.get(slot_id)
-    if not rt:
-        raise HTTPException(status_code=404, detail="Slot no existe")
-    cwd = rt.worktree_path or rt.cwd or hub.config.get("default_cwd") or str(Path.home())
-    prompt = (
-        "[CORRECCIÓN SOBRE DIFF DEL SUPERVISOR]\n"
-        f"Aplica la siguiente corrección sobre tus cambios actuales en este workspace:\n\n{req.feedback.strip()}"
-    )
-    return await hub.dispatch_slot(
-        slot_id=slot_id,
-        prompt=prompt,
-        cwd=cwd,
-        use_worktree=False,
-        reuse_existing_worktree=bool(rt.worktree_path),
-        resume=bool(rt.thread_id),
-        auto_route=True,
-    )
 
 
 @app.post("/api/slots/{slot_id}/quality-gates")
@@ -2979,7 +3503,8 @@ async def api_slot_quality_gates(slot_id: int) -> dict[str, Any]:
     rt = hub.runtimes.get(slot_id)
     if not rt:
         raise HTTPException(status_code=404, detail="Slot no existe")
-    target = Path(rt.worktree_path or rt.cwd or hub.config.get("default_cwd") or str(Path.home()))
+    proj = hub.active_project()
+    target = Path(rt.worktree_path if rt.project_id == proj["id"] and rt.worktree_path else proj["cwd"])
     cmds = list(hub.config.get("quality_gates") or [])
     if not cmds:
         return {"ok": True, "results": [], "message": "Sin Quality Gates configurados"}
@@ -2995,61 +3520,14 @@ async def api_summarize_diff(slot_id: int) -> dict[str, Any]:
     rt = hub.runtimes.get(slot_id)
     if not rt:
         raise HTTPException(status_code=404, detail="Slot no existe")
-    target = Path(rt.worktree_path) if rt.worktree_path else (Path(rt.cwd) if rt.cwd else None)
+    proj = hub.active_project()
+    worktree = rt.worktree_path if rt.project_id == proj["id"] else None
+    target = Path(worktree or proj["cwd"])
     if not target or not target.exists():
         return {"summary": "Sin workspace activo.", "commit_message": ""}
-    info = git_ops.get_full_diff(target, rt.base_sha)
+    info = await asyncio.to_thread(git_ops.get_full_diff, target, rt.base_sha if worktree else None)
     loop = asyncio.get_running_loop()
     return await loop.run_in_executor(None, ollama_ops.summarize_diff_and_commit, info.get("diff", ""))
-
-
-@app.post("/api/missions")
-async def api_mission(req: MissionReq) -> dict[str, Any]:
-    cwd = req.cwd or hub.config.get("default_cwd") or str(Path.home())
-    mission_id = uuid.uuid4().hex[:8]
-    launched, errors = [], []
-
-    for sid in req.slots:
-        if req.mode == "team":
-            slot_prompt = req.per_slot_prompts.get(str(sid), "").strip()
-            if not slot_prompt and req.prompt.strip():
-                scfg = hub.get_slot_cfg(sid)
-                slot_prompt = f"[Rol asignado: {scfg['role']}]\n\n{req.prompt.strip()}"
-        else:
-            slot_prompt = req.prompt.strip()
-        if not slot_prompt:
-            continue
-        try:
-            r = await hub.dispatch_slot(
-                slot_id=sid,
-                prompt=slot_prompt,
-                cwd=cwd,
-                use_worktree=req.use_worktree,
-                images=req.images,
-                auto_route=req.auto_route,
-                mission_id=mission_id,
-            )
-            launched.append(r)
-        except HTTPException as exc:
-            errors.append({"slot_id": sid, "error": exc.detail})
-
-    await hub.broadcast({"type": "state", "state": hub.snapshot()})
-    return {"mission_id": mission_id, "launched": launched, "errors": errors}
-
-
-@app.post("/api/pipeline")
-async def api_pipeline(req: PipelineReq) -> dict[str, Any]:
-    cwd = req.cwd or hub.config.get("default_cwd") or str(Path.home())
-    return await hub.run_pipeline(
-        title=req.title,
-        goal=req.goal,
-        cwd=cwd,
-        planner_slot=req.planner_slot,
-        builder_slot=req.builder_slot,
-        qa_slot=req.qa_slot,
-        images=req.images,
-        quality_gates=req.quality_gates,
-    )
 
 
 @app.get("/api/kanban")
@@ -3089,64 +3567,6 @@ async def api_kanban_patch(task_id: str, req: KanbanPatchReq) -> dict[str, Any]:
     return task
 
 
-@app.post("/api/kanban/run-ready")
-async def api_kanban_run_ready() -> dict[str, Any]:
-    """Launch all unblocked DAG backlog tasks in parallel across available non-reserved slots."""
-    proj = hub.active_project()
-    ready = db.get_unblocked_backlog(proj["id"])
-    launched, skipped = [], []
-    for t in ready:
-        sid = int(t["slot_id"])
-        scfg = hub.get_slot_cfg(sid)
-        if scfg.get("reserved"):
-            alt = hub.find_failover_slot(sid)
-            if alt:
-                sid = alt
-            else:
-                skipped.append({"id": t["id"], "reason": f"Slot {sid} en reserva"})
-                continue
-        if hub.runtimes[sid].status == "running":
-            skipped.append({"id": t["id"], "reason": f"Slot {sid} ocupado"})
-            continue
-        try:
-            r = await hub.dispatch_slot(
-                slot_id=sid,
-                prompt=t["prompt"],
-                cwd=t["cwd"],
-                use_worktree=bool(t["use_worktree"]),
-                auto_route=True,
-                kanban_id=t["id"],
-            )
-            launched.append({"task_id": t["id"], **r})
-        except HTTPException as exc:
-            skipped.append({"id": t["id"], "reason": exc.detail})
-    await hub.broadcast({"type": "state", "state": hub.snapshot()})
-    return {"launched": launched, "skipped": skipped}
-
-
-@app.post("/api/kanban/{task_id}/launch")
-async def api_kanban_launch(task_id: str) -> dict[str, Any]:
-    tasks = [t for t in db.list_kanban() if t["id"] == task_id]
-    if not tasks:
-        raise HTTPException(status_code=404, detail="Tarea no encontrada")
-    t = tasks[0]
-    dep = (t.get("depends_on") or "").strip()
-    if dep:
-        parent = next((x for x in db.list_kanban(project_id=t["project_id"]) if x["id"] == dep), None)
-        if parent and parent["column_name"] != "done":
-            raise HTTPException(status_code=409, detail=f"Bloqueada por dependencia '{parent['title']}' (aún no aprobada)")
-    res = await hub.dispatch_slot(
-        slot_id=int(t["slot_id"]),
-        prompt=t["prompt"],
-        cwd=t["cwd"],
-        use_worktree=bool(t["use_worktree"]),
-        auto_route=True,
-        kanban_id=task_id,
-    )
-    await hub.broadcast({"type": "state", "state": hub.snapshot()})
-    return res
-
-
 @app.delete("/api/kanban/{task_id}")
 async def api_kanban_delete(task_id: str) -> dict[str, Any]:
     db.delete_kanban(task_id)
@@ -3161,6 +3581,9 @@ async def api_stop_slot(slot_id: int) -> dict[str, Any]:
 
 @app.post("/api/stop-all")
 async def api_stop_all() -> dict[str, Any]:
+    await minion_routines.stop_current(hub)
+    for pid in list(hub.coordinator.flows):
+        await hub.coordinator.cancel(pid, origin="stop_all")
     return {"ok": True, "results": [await hub.stop_slot(sid) for sid in list(hub.runtimes.keys())]}
 
 
@@ -3169,14 +3592,18 @@ async def api_slot_diff(slot_id: int) -> dict[str, Any]:
     rt = hub.runtimes.get(slot_id)
     if not rt:
         raise HTTPException(status_code=404, detail="Slot no existe")
-    target = Path(rt.worktree_path) if rt.worktree_path else (Path(rt.cwd) if rt.cwd else None)
+    proj = hub.active_project()
+    worktree = rt.worktree_path if rt.project_id == proj["id"] else None
+    target = Path(worktree or proj["cwd"])
     if not target or not target.exists():
         return {"status": "", "diff": "", "files": 0, "worktree": False, "apply_check": {"can_apply": True, "detail": ""}}
-    info = git_ops.get_full_diff(target, rt.base_sha)
-    info["worktree"] = bool(rt.worktree_path)
-    info["branch"] = rt.worktree_branch
-    info["quality_gates"] = rt.quality_gates
-    if rt.repo_root and info.get("diff"):
+    info = await asyncio.to_thread(git_ops.get_full_diff, target, rt.base_sha if worktree else None)
+    info["worktree"] = bool(worktree)
+    info["branch"] = rt.worktree_branch if worktree else None
+    info["quality_gates"] = rt.quality_gates if rt.project_id == proj["id"] else []
+    if info.get("preview_only"):
+        info["apply_check"] = {"can_apply": False, "detail": "Vista previa con caracteres no UTF-8."}
+    elif worktree and rt.repo_root and info.get("diff"):
         info["apply_check"] = git_ops.check_apply_patch(Path(rt.repo_root), info["diff"])
     else:
         info["apply_check"] = {"can_apply": True, "detail": "Sin cambios"}
@@ -3186,9 +3613,13 @@ async def api_slot_diff(slot_id: int) -> dict[str, Any]:
 @app.post("/api/slots/{slot_id}/worktree/apply")
 async def api_apply_worktree(slot_id: int, req: ApplyPatchReq | None = None) -> dict[str, Any]:
     rt = hub.runtimes.get(slot_id)
+    if rt and rt.worktree_path and rt.project_id != hub.active_project()["id"]:
+        raise HTTPException(409, "El worktree no pertenece al proyecto activo.")
     if not rt or not rt.worktree_path or not rt.repo_root:
         raise HTTPException(status_code=400, detail="Este slot no tiene un worktree activo")
     info = git_ops.get_full_diff(Path(rt.worktree_path), rt.base_sha)
+    if info.get("preview_only"):
+        raise HTTPException(409, "No se puede aplicar una vista previa con caracteres no UTF-8.")
     try:
         return git_ops.apply_patch(
             Path(rt.repo_root),
@@ -3202,9 +3633,16 @@ async def api_apply_worktree(slot_id: int, req: ApplyPatchReq | None = None) -> 
 @app.post("/api/slots/{slot_id}/worktree/cleanup")
 async def api_cleanup_worktree(slot_id: int) -> dict[str, Any]:
     rt = hub.runtimes.get(slot_id)
+    if rt and rt.worktree_path and rt.project_id != hub.active_project()["id"]:
+        raise HTTPException(409, "El worktree no pertenece al proyecto activo.")
     if not rt or not rt.worktree_path or not rt.repo_root:
         return {"ok": True, "message": "Sin worktree activo"}
-    git_ops.cleanup_worktree(Path(rt.repo_root), Path(rt.worktree_path), rt.worktree_branch)
+    if rt.status == "running" or rt.process is not None or (rt.task and not rt.task.done()):
+        raise HTTPException(status_code=409, detail="El worktree sigue en uso.")
+    try:
+        git_ops.cleanup_worktree(Path(rt.repo_root), Path(rt.worktree_path), rt.worktree_branch)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     rt.worktree_path = None
     rt.worktree_branch = None
     rt.base_sha = None
@@ -3215,15 +3653,38 @@ async def api_cleanup_worktree(slot_id: int) -> dict[str, Any]:
 @app.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket) -> None:
     await ws.accept()
-    hub.clients.add(ws)
-    try:
-        await ws.send_text(json.dumps({"type": "state", "state": hub.snapshot()}, ensure_ascii=False))
+    queue: asyncio.Queue[str] = asyncio.Queue(maxsize=64)
+    queue.put_nowait(json.dumps({"type": "state", "state": hub.snapshot()}, ensure_ascii=False))
+    hub.clients[ws] = queue
+
+    async def send() -> None:
+        try:
+            while ws in hub.clients:
+                message = await queue.get()
+                async with asyncio.timeout(5):
+                    await ws.send_text(message)
+        except TimeoutError:
+            pass
+        # Never skip messages silently on a congested connection.
+        async with asyncio.timeout(2):
+            await ws.close(code=1013)
+
+    async def receive() -> None:
         while True:
             await ws.receive_text()
-    except WebSocketDisconnect:
+
+    tasks = [asyncio.create_task(send()), asyncio.create_task(receive())]
+    try:
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for task in done:
+            task.result()
+    except (WebSocketDisconnect, OSError, TimeoutError):
         pass
     finally:
-        hub.clients.discard(ws)
+        hub.clients.pop(ws, None)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 if __name__ == "__main__":

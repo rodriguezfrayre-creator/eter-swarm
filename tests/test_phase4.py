@@ -77,7 +77,7 @@ def test_smallcode_repo_inspector_and_amem_consolidation(tmp_path: Path) -> None
     assert any(r["id"] == e2["id"] for r in recalled)
 
 
-def test_supervisor_inbox_and_mcp_11_tools(tmp_path: Path) -> None:
+def test_archived_supervisor_inbox_and_mcp_read_access(tmp_path: Path) -> None:
     dbp = tmp_path / "sup.db"
     db.init_db(dbp, default_cwd=str(tmp_path))
     item = db.add_supervisor_inbox({"id": "in1", "project_id": "eter-swarm", "message": "@antigravity audita Fase 4"}, db_path=dbp)
@@ -86,7 +86,7 @@ def test_supervisor_inbox_and_mcp_11_tools(tmp_path: Path) -> None:
     db.resolve_supervisor_inbox("in1", "Todo verificado por Antigravity.", db_path=dbp)
     assert db.list_supervisor_inbox(only_pending=True, db_path=dbp) == []
 
-    # Verify MCP server exposes all 11 tools including UNIT-00 Antigravity Supervisor tools
+    # Keep history readable without alternate launch routes
     app_dir = Path(__file__).resolve().parent.parent
     proc = subprocess.Popen(
         [sys.executable, str(app_dir / "mcp_server.py")],
@@ -101,11 +101,11 @@ def test_supervisor_inbox_and_mcp_11_tools(tmp_path: Path) -> None:
         line = proc.stdout.readline()
         resp = json.loads(line)
         names = {t["name"] for t in resp["result"]["tools"]}
-        assert "swarm_supervisor_reply" in names
+        assert "swarm_supervisor_reply" not in names
         assert "swarm_inbox_read" in names
         assert "swarm_chat_read" in names
         assert "swarm_knowledge_add" in names
-        assert len(names) == 11
+        assert not {"swarm_dispatch", "swarm_pipeline", "swarm_run_dag"} & names
     finally:
         proc.terminate()
         proc.wait(timeout=3)
@@ -261,7 +261,9 @@ def test_opencode_go_cmd_event_parser_and_mentions() -> None:
     assert 7 in server.parse_chat_mentions("@todos revisen", slots_cfg)
 
     # Real OpenCode Go SQLite usage window computation
-    import sqlite3, tempfile, time as _t
+    import sqlite3
+    import tempfile
+    import time as _t
 
     with tempfile.TemporaryDirectory() as td:
         oc_db = Path(td) / "opencode.db"

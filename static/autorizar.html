@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'none'; base-uri 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="referrer" content="no-referrer">
+  <title>Autorizar operación · .eter Swarm</title>
+  <style>
+    :root {color-scheme:light dark; --bg:#fff;--text:#181b22;--dim:#525965;--line:#d7dbe2;--box:#f7f8fa;--accent:#295bee;--ink:#fff}
+    @media(prefers-color-scheme:dark){:root{--bg:#080b11;--text:#edf4ff;--dim:#adbdd1;--line:#34425a;--box:#111924;--accent:#4cd7e5;--ink:#061017}}
+    * {box-sizing:border-box}
+    body {margin:0;background:var(--bg);color:var(--text);font:16px/1.45 system-ui,sans-serif}
+    main {max-width:460px;margin:auto;padding:clamp(18px,6vw,32px);padding-top:max(24px,env(safe-area-inset-top))}
+    header {display:flex;align-items:center;justify-content:space-between;gap:8px;font-weight:600}
+    #time {font-variant-numeric:tabular-nums;font-size:14px;color:var(--dim)}
+    h1 {font-size:24px;line-height:1.2;letter-spacing:-.025em;margin:24px 0 10px}
+    p {color:var(--dim);font-size:15px;margin:8px 0 16px}
+    code {display:block;overflow-wrap:anywhere;white-space:pre-wrap;background:var(--box);border:1px solid var(--line);border-radius:10px;padding:12px;margin:10px 0 18px;font:14px/1.5 monospace}
+    label {font-size:15px;font-weight:600}
+    input,button,a {display:block;font:inherit;color:inherit;min-height:48px;border-radius:10px}
+    input,button {width:100%;padding:10px 12px}
+    input {background:var(--box);border:1px solid var(--line);margin:6px 0 14px}
+    button {cursor:pointer;border:0;font-weight:650;background:var(--accent);color:var(--ink)}
+    #notice,#scope,#worker {overflow-wrap:anywhere}
+    #worker {font-weight:600;font-size:14px}
+    #scope {margin:4px 0 10px;font-size:14px}
+    #review {padding-left:12px;border-left:3px solid #cf8125}
+    #decline {margin-top:8px;background:transparent;color:var(--text);border:1px solid var(--line)}
+    :focus-visible {outline:2px solid var(--accent);outline-offset:3px}
+    a {text-align:center;padding:12px;color:var(--accent);text-decoration:none}
+    [hidden] {display:none!important}
+  </style>
+  <script src="/static/autorizar.js?v=2" defer></script>
+</head>
+<body>
+<main>
+  <header><span>.eter Swarm</span><span id="time"></span></header>
+  <h1>Autorizar operación</h1>
+  <p id="notice" role="status">Comprobando la solicitud…</p>
+  <section id="operation" hidden>
+    <div id="details" hidden>
+      <div id="worker" dir="ltr"></div>
+      <p id="scope" dir="ltr"></p>
+      <p id="review">Esta orden tendrá acceso de administrador a tu PC. Puede modificar o eliminar datos. Revisa cada argumento antes de autorizar.</p>
+    </div>
+    <code id="command" dir="ltr"></code>
+    <label for="key">Contraseña de Linux de esta PC</label>
+    <input type="password" id="key" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" disabled>
+    <p>Tu navegador cifra la clave antes de enviarla a la PC. Solo se usará para esta operación.</p>
+    <button type="button" id="confirm">Autorizar una vez</button>
+    <button type="button" id="decline" hidden>Rechazar orden</button>
+  </section>
+  <a href="/" id="back">Volver al chat</a>
+</main>
+</body>
+</html>

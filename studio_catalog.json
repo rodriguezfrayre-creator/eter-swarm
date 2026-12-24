@@ -1,0 +1,95 @@
+{
+  "official": [
+    "aspnet-core",
+    "chatgpt-apps",
+    "cli-creator",
+    "cloudflare-deploy",
+    "define-goal",
+    "figma",
+    "figma-code-connect-components",
+    "figma-create-design-system-rules",
+    "figma-create-new-file",
+    "figma-generate-design",
+    "figma-generate-library",
+    "figma-implement-design",
+    "figma-use",
+    "gh-address-comments",
+    "gh-fix-ci",
+    "hatch-pet",
+    "jupyter-notebook",
+    "linear",
+    "migrate-to-codex",
+    "netlify-deploy",
+    "notion-knowledge-capture",
+    "notion-meeting-intelligence",
+    "notion-research-documentation",
+    "notion-spec-to-implementation",
+    "openai-docs",
+    "pdf",
+    "playwright",
+    "playwright-interactive",
+    "render-deploy",
+    "screenshot",
+    "security-best-practices",
+    "security-ownership-map",
+    "security-threat-model",
+    "sentry",
+    "speech",
+    "transcribe",
+    "vercel-deploy",
+    "winui-app",
+    "yeet"
+  ],
+  "images": [
+    {
+      "code": "A1",
+      "title": "CodeAgents Mobile · Chat",
+      "url": "https://raw.githubusercontent.com/eugenepyvovarov/CodeAgentsMobile/main/screenshots/screenshot_4.png"
+    },
+    {
+      "code": "A2",
+      "title": "CodeAgents Mobile · Menú",
+      "url": "https://raw.githubusercontent.com/eugenepyvovarov/CodeAgentsMobile/main/screenshots/screenshot_5.png"
+    },
+    {
+      "code": "B2",
+      "title": "OpenCode Mobile · Pasos",
+      "url": "https://raw.githubusercontent.com/Eslamasabry/opencode-mobile-next/master/native/feature/chat/src/desktopTest/goldens/steps-craft-solid-dark-opened.png"
+    },
+    {
+      "code": "C2",
+      "title": "OpenChamber · Inicio",
+      "url": "https://raw.githubusercontent.com/openchamber/openchamber/main/docs/references/mobile/new_session_light.png"
+    },
+    {
+      "code": "C3",
+      "title": "OpenChamber · Cuotas",
+      "url": "https://raw.githubusercontent.com/openchamber/openchamber/main/docs/references/mobile/context_usage_light.png"
+    },
+    {
+      "code": "D1",
+      "title": "Mission Control · Agentes",
+      "url": "https://raw.githubusercontent.com/builderz-labs/mission-control/main/docs/mission-control-agents.png"
+    },
+    {
+      "code": "E1",
+      "title": "Vibe Kanban · Tablero",
+      "url": "https://raw.githubusercontent.com/BloopAI/vibe-kanban/main/packages/public/vibe-kanban-screenshot-overview.png"
+    },
+    {
+      "code": "I1",
+      "title": "CloudCLI · Cambios",
+      "url": "https://raw.githubusercontent.com/siteboon/claudecodeui/main/public/screenshots/mobile-chat.png"
+    },
+    {
+      "code": "I2",
+      "title": "CloudCLI · Modelo",
+      "url": "https://raw.githubusercontent.com/siteboon/claudecodeui/main/public/screenshots/cli-selection.png"
+    },
+    {
+      "code": "I3",
+      "title": "CloudCLI · Escritorio",
+      "url": "https://raw.githubusercontent.com/siteboon/claudecodeui/main/public/screenshots/desktop-main.png"
+    }
+  ]
+}

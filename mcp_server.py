@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """
 Minimal zero-dependency MCP Server (JSON-RPC 2.0 over stdio) for .eter Swarm.
-Allows Antigravity or any MCP client to supervise projects, docs, DAGs, pipelines,
-and all 6 worker units natively.
+Expose project context and progress. Only the Studio user approves a plan.
 """
 from __future__ import annotations
 
@@ -16,45 +15,15 @@ BASE_URL = "http://127.0.0.1:7700"
 TOOLS = [
     {
         "name": "swarm_status",
-        "description": "Get live status of all 6 .eter Swarm units (5 Cloud Codex + UNIT-06 Fairy Local), active project, and running tasks.",
+        "description": "Get live status of all .eter Swarm units (Codex, Fairy Local and OpenCode Go), active project, and running tasks.",
         "inputSchema": {"type": "object", "properties": {}},
-    },
-    {
-        "name": "swarm_dispatch",
-        "description": "Dispatch an instruction to a specific unit (1..6, avoiding reserved slot 2 unless explicit).",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "slot_id": {"type": "integer", "minimum": 1, "maximum": 6},
-                "prompt": {"type": "string"},
-                "cwd": {"type": "string"},
-                "use_worktree": {"type": "boolean", "default": True},
-                "resume": {"type": "boolean", "default": False},
-            },
-            "required": ["slot_id", "prompt"],
-        },
-    },
-    {
-        "name": "swarm_pipeline",
-        "description": "Launch a persisted 3-stage pipeline (Architect Plan -> Builder Worktree + Quality Gates -> QA Audit + Auto-Repair).",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "title": {"type": "string"},
-                "goal": {"type": "string"},
-                "planner_slot": {"type": "integer", "default": 1},
-                "builder_slot": {"type": "integer", "default": 3},
-                "qa_slot": {"type": "integer", "default": 4},
-            },
-            "required": ["goal"],
-        },
     },
     {
         "name": "swarm_diff",
         "description": "Inspect full Git diff (tracked + untracked + commits + conflict pre-check + quality gates) for a slot.",
         "inputSchema": {
             "type": "object",
-            "properties": {"slot_id": {"type": "integer", "minimum": 1, "maximum": 6}},
+            "properties": {"slot_id": {"type": "integer", "minimum": 1, "maximum": 7}},
             "required": ["slot_id"],
         },
     },
@@ -76,13 +45,8 @@ TOOLS = [
         },
     },
     {
-        "name": "swarm_run_dag",
-        "description": "Launch all unblocked Kanban DAG tasks in the active project whose dependencies are satisfied.",
-        "inputSchema": {"type": "object", "properties": {}},
-    },
-    {
         "name": "swarm_chat_read",
-        "description": "Read recent messages from Chat Estudio (including Fairy Local web research and Cloud Codex replies).",
+        "description": "Read recent user and IA Leader messages in the active project.",
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
@@ -91,20 +55,6 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {"pending_only": {"type": "boolean", "default": True}},
-        },
-    },
-    {
-        "name": "swarm_supervisor_reply",
-        "description": "Post an official UNIT-00 Antigravity Supervisor reply directly into Chat Estudio (and optionally teach Fairy an ACE rule).",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "content": {"type": "string"},
-                "inbox_id": {"type": "string"},
-                "save_as_rule": {"type": "boolean", "default": False},
-                "rule_topic": {"type": "string"},
-            },
-            "required": ["content"],
         },
     },
     {
@@ -141,6 +91,7 @@ def call_tool(name: str, args: dict[str, Any]) -> Any:
         return {
             "active_project": st.get("active_project"),
             "game_mode": st.get("game_mode"),
+            "orchestration": st.get("orchestration"),
             "slots": [
                 {
                     "id": s["id"],
@@ -154,31 +105,6 @@ def call_tool(name: str, args: dict[str, Any]) -> Any:
                 for s in st["slots"]
             ],
         }
-    if name == "swarm_dispatch":
-        sid = int(args["slot_id"])
-        return http_json(
-            f"/api/slots/{sid}/dispatch",
-            method="POST",
-            body={
-                "prompt": args["prompt"],
-                "cwd": args.get("cwd"),
-                "use_worktree": bool(args.get("use_worktree", True)),
-                "resume": bool(args.get("resume", False)),
-                "auto_route": True,
-            },
-        )
-    if name == "swarm_pipeline":
-        return http_json(
-            "/api/pipeline",
-            method="POST",
-            body={
-                "title": args.get("title", "MCP Pipeline"),
-                "goal": args["goal"],
-                "planner_slot": int(args.get("planner_slot", 1)),
-                "builder_slot": int(args.get("builder_slot", 3)),
-                "qa_slot": int(args.get("qa_slot", 4)),
-            },
-        )
     if name == "swarm_diff":
         return http_json(f"/api/slots/{int(args['slot_id'])}/diff")
     if name == "swarm_read_docs":
@@ -189,25 +115,12 @@ def call_tool(name: str, args: dict[str, Any]) -> Any:
             method="POST",
             body={"doc_name": args["doc_name"], "content": args["content"]},
         )
-    if name == "swarm_run_dag":
-        return http_json("/api/kanban/run-ready", method="POST")
     if name == "swarm_chat_read":
         st = http_json("/api/state")
-        return {"project": st.get("active_project"), "chat_messages": st.get("chat_messages", [])[-20:]}
+        return {"project": st.get("active_project"), "chat_messages": [m for m in st.get("chat_messages", []) if m.get("cognitive_mode")=="HITL"][-20:]}
     if name == "swarm_inbox_read":
         pending = "true" if args.get("pending_only", True) else "false"
         return http_json(f"/api/supervisor/inbox?pending={pending}")
-    if name == "swarm_supervisor_reply":
-        return http_json(
-            "/api/supervisor/reply",
-            method="POST",
-            body={
-                "content": args["content"],
-                "inbox_id": args.get("inbox_id"),
-                "save_as_rule": bool(args.get("save_as_rule", False)),
-                "rule_topic": args.get("rule_topic"),
-            },
-        )
     if name == "swarm_knowledge_add":
         return http_json(
             "/api/knowledge",
@@ -267,7 +180,7 @@ def main() -> None:
                 )
             elif req_id is not None:
                 send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Method not found: {method}"}})
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - return a JSON-RPC error without stopping the server
             if req_id is not None:
                 send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": str(exc)}})
 

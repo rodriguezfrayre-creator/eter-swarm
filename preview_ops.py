@@ -2,12 +2,18 @@
 from __future__ import annotations
 
 import os
+import shlex
 import signal
 import subprocess
+import sys
+import threading
 import time
+from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+import worker_tools
 
 
 @dataclass
@@ -40,33 +46,49 @@ class PreviewManager:
         self._procs: dict[int, PreviewProc] = {}
 
     def port_for(self, slot_id: int) -> int:
-        return 8100 + int(slot_id)
+        if isinstance(slot_id, bool) or not isinstance(slot_id, int) or not 1 <= slot_id <= 6:
+            raise ValueError("Slot de preview inválido (1..6)")
+        return 8100 + slot_id
 
     def start(self, slot_id: int, cwd: str, command: str | None = None) -> dict[str, Any]:
-        self.stop(slot_id)
+        port = self.port_for(slot_id)
         target = Path(cwd).expanduser().resolve()
         if not target.exists() or not target.is_dir():
             raise ValueError(f"Directorio inválido para preview: {cwd}")
-        port = self.port_for(slot_id)
         cmd = (command or "").strip()
         if not cmd:
             static_dir = target / "static"
             serve_dir = static_dir if static_dir.is_dir() else target
-            cmd = f"python3 -m http.server {port} --bind 127.0.0.1 --directory '{serve_dir}'"
+            cmd = shlex.join([sys.executable, "-m", "http.server", str(port),
+                              "--bind", "127.0.0.1", "--directory", str(serve_dir)])
         else:
             cmd = cmd.replace("{PORT}", str(port))
 
-        env = os.environ.copy()
+        self.stop(slot_id)
+        env = worker_tools.environment(target)
         env["PORT"] = str(port)
         env["HOST"] = "127.0.0.1"
         proc = subprocess.Popen(
-            ["bash", "-lc", cmd],
+            ["bash", "-c", cmd],
             cwd=str(target),
             env=env,
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
             start_new_session=True,
         )
+        # Drain continuously: a full stderr pipe must never stall the child.
+        errors: deque[bytes] = deque(maxlen=8)
+
+        def drain() -> None:
+            assert proc.stderr is not None
+            try:
+                while chunk := proc.stderr.read(1024):
+                    errors.append(chunk)
+            finally:
+                proc.stderr.close()
+
+        reader = threading.Thread(target=drain, daemon=True)
+        reader.start()
         item = PreviewProc(
             slot_id=slot_id,
             port=port,
@@ -75,6 +97,14 @@ class PreviewManager:
             proc=proc,
             started_at=time.time(),
         )
+        try:
+            code = proc.wait(timeout=0.15)
+        except subprocess.TimeoutExpired:
+            pass
+        else:
+            reader.join(timeout=0.2)
+            detail = b"".join(errors).decode("utf-8", errors="replace").strip()
+            raise RuntimeError(f"Preview terminó durante el arranque (exit={code}). {detail}")
         self._procs[slot_id] = item
         return item.to_dict()
 
@@ -84,10 +114,11 @@ class PreviewManager:
             try:
                 os.killpg(os.getpgid(item.proc.pid), signal.SIGTERM)
                 item.proc.wait(timeout=2.5)
-            except Exception:
+            except (OSError, subprocess.TimeoutExpired):
                 try:
                     os.killpg(os.getpgid(item.proc.pid), signal.SIGKILL)
-                except Exception:
+                    item.proc.wait(timeout=2.5)
+                except (OSError, subprocess.TimeoutExpired):
                     pass
         return {"slot_id": slot_id, "running": False}
 

@@ -26,7 +26,7 @@
 
   --text-primary: #f5ebf4;
   --text-secondary: #cbb8cb;
-  --text-muted: #9b889c;
+  --text-muted: #b9a5ba;
 
   --border-hairline: rgba(245, 235, 244, 0.10);
   --border-strong: rgba(245, 235, 244, 0.20);
@@ -37,10 +37,10 @@
   --accent-2: #f8cef0;
   --accent-2-soft: rgba(248, 206, 240, 0.12);
 
-  --cream-bg: #fcf6f1;
+  --cream-bg: #fff7f2;
   --cream-panel: #fffaf6;
   --cream-soft: #f3e6ef;
-  --cream-ink: #471f43;
+  --cream-ink: #54244f;
   --cream-muted: #705069;
   --cream-border: rgba(112, 68, 102, 0.28);
   --cream-accent: #63315b;
@@ -61,16 +61,34 @@
 [data-theme="sekai-eter"] body {
   font-family: var(--font-ui);
   font-size: 13.5px;
-  background: #1c1520 url("/static/assets/sekai/wallpaper.jpg") center / cover fixed;
+  background: linear-gradient(rgb(23 13 29 / var(--scrim-opacity, .46)), rgb(23 13 29 / var(--scrim-opacity, .46))),
+              #1c1520 url("/static/assets/sekai/wallpaper.jpg") center / cover fixed;
 }
 
-[data-theme="sekai-eter"] body::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  background: rgba(18, 13, 22, var(--scrim-opacity, 0.78));
-  pointer-events: none;
-  z-index: -1;
+[data-theme="sekai-eter"] :is(.page-heading, .brand-title, .panel-title, .slot-name, .chat-empty-title) {
+  font-family: var(--font-display);
+}
+
+[data-theme="sekai-eter"] .cream-panel {
+  --text-muted: var(--cream-muted);
+  --text-secondary: var(--cream-ink);
+}
+
+[data-theme="sekai-eter"] .cream-panel :focus-visible {
+  outline-color: var(--cream-accent);
+}
+
+[data-theme="sekai-eter"] .chat-feed {
+  background: rgb(30 19 36 / .56);
+}
+
+[data-theme="sekai-eter"] .chat-empty-state {
+  color: #fbeef8;
+  background: radial-gradient(ellipse closest-side, rgb(32 16 39 / .8), transparent);
+}
+
+[data-theme="sekai-eter"] .slot-more-summary > span:last-child {
+  color: var(--accent-2);
 }
 
 /* Burbuja de usuario en Chat Estudio (sobria, sin adornos flotantes) */
@@ -92,17 +110,14 @@
 }
 
 [data-theme="sekai-eter"] .brand-mark {
-  background: rgba(243, 165, 228, 0.12);
-  border: 1px solid rgba(243, 165, 228, 0.24);
-  color: var(--accent);
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
+  background: transparent;
+  width: 36px;
+  height: 36px;
 }
 
 [data-theme="sekai-eter"] .brand-title {
-  font-weight: 600;
-  font-size: 15px;
+  font-weight: 700;
+  font-size: 17px;
   letter-spacing: -0.015em;
   color: var(--text-primary);
 }
@@ -140,7 +155,8 @@
 
 [data-theme="sekai-eter"] .page-heading {
   color: var(--text-primary);
-  font-weight: 600;
+  font-size: 20px;
+  font-weight: 700;
   letter-spacing: -0.015em;
 }
 

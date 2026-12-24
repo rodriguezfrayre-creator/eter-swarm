@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import logging
 import re
 import unicodedata
 import urllib.parse
@@ -12,12 +13,13 @@ from typing import Any
 
 try:
     from ddgs import DDGS
-except Exception:  # pragma: no cover
+except ImportError:  # pragma: no cover
     DDGS = None  # type: ignore[assignment]
 
 try:
+    from lxml import etree as lxml_etree
     from lxml import html as lxml_html
-except Exception:  # pragma: no cover
+except ImportError:  # pragma: no cover
     lxml_html = None  # type: ignore[assignment]
 
 USER_AGENT = (
@@ -198,7 +200,7 @@ def _search_wikipedia_fallback(query: str, max_results: int = 3) -> list[dict[st
                 out.append({"title": title, "url": href, "snippet": snippet, "source": f"wikipedia-{lang}"})
                 if len(out) >= max_results:
                     break
-        except Exception:
+        except (OSError, ValueError, TypeError, AttributeError):
             continue
     return out
 
@@ -214,7 +216,7 @@ def search_web(query: str, max_results: int = 5) -> list[dict[str, str]]:
 
     def _add(title: str, url: str, snippet: str, source: str) -> None:
         u = (url or "").strip()
-        if not u or u in seen_urls:
+        if not u.startswith(("https://", "http://")) or u in seen_urls:
             return
         seen_urls.add(u)
         results.append(
@@ -237,8 +239,8 @@ def search_web(query: str, max_results: int = 5) -> list[dict[str, str]]:
                     if date_str:
                         body = f"[{date_str[:10]}] {body}"
                     _add(item.get("title", ""), item.get("url", ""), body, item.get("source") or "news")
-            except Exception:
-                pass
+            except Exception:  # noqa: BLE001 - fall back to the next search engine
+                logging.getLogger(__name__).debug("News backend unavailable")
 
         for backend in ("google", "brave", "bing"):
             if len(results) >= max_results:
@@ -254,8 +256,8 @@ def search_web(query: str, max_results: int = 5) -> list[dict[str, str]]:
                     )
                     if len(results) >= max_results:
                         break
-            except Exception:
-                continue
+            except Exception:  # noqa: BLE001 - fall back to the next search engine
+                logging.getLogger(__name__).debug("Search backend unavailable")
 
     if not results:
         for item in _search_wikipedia_fallback(q, max_results=max_results):
@@ -274,7 +276,7 @@ def fetch_url_text(url: str, max_chars: int = 2400) -> dict[str, str] | None:
         with urllib.request.urlopen(req, timeout=8.0) as resp:
             ctype = (resp.headers.get("Content-Type") or "").lower()
             raw = resp.read(220_000).decode("utf-8", errors="replace")
-    except Exception:
+    except (OSError, ValueError):
         return None
 
     title = url
@@ -291,7 +293,7 @@ def fetch_url_text(url: str, max_chars: int = 2400) -> dict[str, str] | None:
                     if parent is not None:
                         parent.remove(bad)
                 text = doc.text_content()
-            except Exception:
+            except (ValueError, TypeError, lxml_etree.LxmlError):
                 text = re.sub(r"<[^>]+>", " ", raw)
         else:
             m = re.search(r"<title[^>]*>(.*?)</title>", raw, re.IGNORECASE | re.DOTALL)

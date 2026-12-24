@@ -1,0 +1,49 @@
+body #mainRail #rosterToggle {display:flex;align-items:center;justify-content:flex-start;gap:11px;padding-inline:11px;font:560 14px var(--ui-font);border:0;color:var(--text-secondary);border-radius:10px}
+#rosterToggle .icon:last-child {margin-left:auto}
+#rosterToggle[aria-expanded=true] .icon:last-child {transform:rotate(180deg)}
+body #mainRail #rosterToggle:is([aria-expanded=true],:hover) {background:var(--bg-hover);color:var(--text-primary)}
+#unitRoster .minion-entry {display:grid;grid-template-columns:minmax(0,1fr) 44px;align-items:center;gap:1px}
+#unitRoster .minion-entry button,#minionPanel button {border:none;color:var(--text-secondary);background:transparent;min-height:44px;min-width:44px;border-radius:10px;font:550 14px var(--ui-font);cursor:pointer}
+#unitRoster .minion-entry [data-minion] {display:flex;align-items:center;gap:9px;text-align:left;padding:4px 8px;min-width:0;overflow-wrap:anywhere}
+#unitRoster .agent-badge,#minionPanel .agent-badge {display:grid;place-items:center;border-radius:10px;flex:none;width:32px;height:32px;font-size:12px}
+#unitRoster small {display:block;color:var(--text-muted);font-size:11px}
+#unitRoster [data-jump-slot] {display:grid;place-items:center}
+#unitRoster .minion-entry button:hover,#minionPanel button:hover {background:var(--bg-hover)}
+#unitRoster .minion-entry [aria-pressed=true],#minionPanel [aria-pressed=true] {background:var(--accent-soft);color:var(--accent)}
+#minionPanel {width:min(520px,95vw);max-width:100%;max-height:88dvh;margin:auto;padding:0;border:1px solid var(--border-strong);border-radius:20px;color:var(--text-primary);background:var(--bg-surface);font:450 15px/1.4 var(--ui-font);overflow:hidden;overflow-wrap:anywhere}
+#minionPanel[open] {display:flex;flex-direction:column}
+#minionPanel::backdrop {background:#08071199}
+#minionPanel [hidden]{display:none!important}
+#minionPanel header,#minionPanel nav,#minionPanel .mp-line,#minionPanel .mp-buttons {display:flex;gap:10px;align-items:center;justify-content:space-between}
+#minionPanel header {padding:20px 16px 16px 22px}
+#minionPanel header div:nth-child(2) {flex:1}
+#minionPanel h2 {margin:0;font:670 22px/1.2 var(--ui-font);letter-spacing:-.04em}
+#minionPanel .agent-badge {width:44px;height:44px;font-size:15px;border-radius:14px}
+#minionPanel nav {padding:0 18px 12px;gap:4px;justify-content:start;border-bottom:1px solid var(--border-hairline)}
+#minionPanel nav button:last-child {margin-left:auto}
+#minionPanel button {padding:0 13px}
+#minionPanel .mp-primary {background:var(--accent);color:var(--accent-ink);font-weight:650}
+#minionPanel .mp-primary:hover {filter:brightness(1.08)}
+#minionPanel .mp-danger {color:var(--danger)}
+#minionPanel small,#minionRole,#minionPanel p {display:block;font-size:13px;color:var(--text-muted);margin-top:4px}
+#minionBody {overflow:auto;min-height:0;padding:16px 20px 20px;overscroll-behavior:contain}
+#minionPanel .mp-thread {width:100%;min-height:68px;display:flex;align-items:center;gap:10px;text-align:left;justify-content:space-between;padding:11px 10px;border-bottom:1px solid var(--border-hairline)}
+#minionPanel .mp-thread span:last-child {color:var(--accent);font-size:13px}
+#minionPanel strong {font:600 15px var(--ui-font);color:var(--text-primary)}
+#minionPanel article {padding:14px 0 4px;border-bottom:1px solid var(--border-hairline)}
+#minionPanel .mp-buttons {flex-wrap:wrap;justify-content:flex-end;gap:4px;margin-top:10px}
+#minionPanel .mp-empty {padding:26px 10px 16px;line-height:1.55}
+#minionPanel form,#minionPanel label {display:grid;grid-template-columns:minmax(0,1fr);gap:8px;min-width:0}
+#minionPanel form {gap:14px}
+#minionPanel :is(input,select,textarea) {display:block;color:var(--text-primary);background:var(--bg-inset);border:1px solid var(--border-strong);border-radius:10px;font:450 16px var(--ui-font);min-width:0;max-width:100%;width:100%;min-height:44px;padding:10px;box-sizing:border-box}
+#minionPanel #minionNotice {padding:8px 20px 16px;color:var(--warn)}
+#minionPanel [data-m-action=close] {display:grid;place-items:center}
+#minionPanel[aria-busy=true] button {opacity:.65;cursor:progress}
+@media(max-width:600px){
+ #minionPanel {width:100%;margin:auto 0 0;max-height:94dvh;border-radius:20px 20px 0 0;padding-bottom:env(safe-area-inset-bottom)}
+ #minionPanel header {padding:15px 12px}
+ #minionPanel nav {padding-inline:10px}
+ #minionBody {padding:14px}
+ #minionPanel button {font-size:13px;padding-inline:10px}
+ #minionPanel .mp-buttons button {padding-inline:7px}
+}

@@ -1,0 +1,18 @@
+#subtab-settings-remote .ssh-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:16px 0}
+#subtab-settings-remote label{display:grid;gap:6px;color:var(--text-secondary)}
+#subtab-settings-remote input,#subtab-settings-remote select,#subtab-settings-remote textarea{min-width:0;width:100%;max-width:100%;color:var(--text-primary)}
+#subtab-settings-remote pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:420px;overflow:auto;background:var(--studio-inset,#16141c);border:1px solid var(--studio-line-soft,#443d4e);border-radius:10px;padding:14px;font-size:13px;line-height:1.55}
+#subtab-settings-remote .ssh-wide{grid-column:1/-1}
+#subtab-settings-remote .ssh-actions{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0}
+#subtab-settings-remote .ssh-actions button{min-height:44px}
+#subtab-settings-remote details{margin:18px 0;border-top:1px solid var(--studio-line-soft);padding-top:14px}
+#subtab-settings-remote summary{cursor:pointer;font-weight:600;padding:8px 0}
+#subtab-settings-remote #sshReview{border:1px solid var(--studio-line-soft,#443d4e);border-radius:12px;padding:18px;margin-top:18px}
+#sshOutput:empty,#sshNotice:empty{display:none}
+#sshNotice{padding-block:10px}
+@media(max-width:600px){#subtab-settings-remote .ssh-grid{grid-template-columns:minmax(0,1fr)}#subtab-settings-remote input,#subtab-settings-remote select,#subtab-settings-remote textarea{font-size:16px}}
+
+#subtab-settings-remote .ssh-assistant{display:grid;gap:12px;padding:18px;margin-top:18px;border:1px solid var(--studio-line-soft,#443d4e);border-radius:12px}
+#subtab-settings-remote .ssh-assistant h4{margin:0}
+#sshProposal h5{font-size:14px;margin:16px 0 6px}
+#sshProposal p,#sshProposal li{overflow-wrap:anywhere;line-height:1.5}

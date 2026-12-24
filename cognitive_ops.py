@@ -16,8 +16,9 @@ import operator
 import re
 import shutil
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 import ollama_ops
 import web_ops
@@ -237,7 +238,7 @@ def verify_safe_math(prompt: str) -> list[dict[str, str]]:
             else:
                 val_str = str(val)
             results.append({"expr": expr, "result": val_str})
-        except Exception:
+        except (SyntaxError, ArithmeticError, TypeError, ValueError, RecursionError):
             continue
     return results
 
@@ -286,14 +287,14 @@ def inspect_repo_context(cwd: str, prompt: str, max_chars: int = 2300) -> dict[s
     if (root / ".git").exists():
         try:
             st = subprocess.run(
-                ["git", "-C", str(root), "status", "--short"],
+                ["git", "-C", str(root), "status", "--short"], check=False,
                 capture_output=True,
                 text=True,
                 timeout=3,
             )
             if st.returncode == 0 and st.stdout.strip():
                 parts.append("Git status:\n" + "\n".join(st.stdout.strip().splitlines()[:8]))
-        except Exception:
+        except (OSError, subprocess.SubprocessError, UnicodeError):
             pass
 
     # 3. Read explicitly mentioned files (strictly bounded)
@@ -333,7 +334,7 @@ def inspect_repo_context(cwd: str, prompt: str, max_chars: int = 2300) -> dict[s
                         "--fixed-strings",
                         term,
                         str(root),
-                    ],
+                    ], check=False,
                     capture_output=True,
                     text=True,
                     timeout=3,
@@ -341,7 +342,7 @@ def inspect_repo_context(cwd: str, prompt: str, max_chars: int = 2300) -> dict[s
                 for ln in (proc.stdout or "").splitlines()[:4]:
                     short_ln = ln.replace(str(root) + "/", "")[:150]
                     hits.append(short_ln)
-            except Exception:
+            except (OSError, subprocess.SubprocessError, UnicodeError):
                 continue
         if hits:
             parts.append("Coincidencias en código:\n" + "\n".join(hits[:6]))
@@ -379,7 +380,7 @@ def plan_research_queries(query: str, model: str) -> list[str]:
                 queries.append(clean)
             if len(queries) >= 3:
                 break
-    except Exception:
+    except (OSError, ValueError, RuntimeError, TypeError):
         pass
     return queries[:3]
 

@@ -1,0 +1,1225 @@
+/* ==========================================================================
+   .eter Swarm — Mission Control · sections.css
+   Estilos aislados de las vistas de contenido (fuera del chat):
+
+     · #view-docs        → Memoria: editor + conocimientos + biblioteca
+     · #view-supervisor  → Ajustes: Identidad, Temas, Supervisor y MCP, Historial
+     · #view-fairy       → Rincón de Fairy: feed, estudio creativo, grafo, diario
+
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   1. Tokens compartidos por las tres vistas (herencia local a la vista)
+   -------------------------------------------------------------------------- */
+#view-docs,
+#view-supervisor,
+#view-fairy {
+  --studio-canvas: var(--bg-canvas);
+  --studio-text: var(--text-primary);
+  --studio-muted: var(--text-secondary);
+  --studio-faint: var(--text-secondary);
+  --studio-accent: var(--accent);
+  --studio-accent-strong: var(--accent-2, var(--accent));
+  --studio-accent-ink: var(--accent-ink);
+  --studio-line: var(--border-strong);
+  --studio-line-soft: var(--border-hairline);
+  --studio-line-strong: var(--accent);
+  --studio-surface: var(--bg-surface);
+  --studio-surface-2: var(--bg-hover);
+  --studio-inset: var(--bg-inset);
+  --studio-inset-2: var(--bg-inset);
+  --studio-control: var(--bg-elevated);
+  --studio-hover: var(--bg-hover);
+  --studio-active: var(--accent-soft);
+  /* Estado */
+  --studio-ok: var(--ok, #70ddb2);
+  --studio-warn: var(--warn, #f0c27b);
+  --studio-danger: var(--danger, #ffb2b9);
+  /* Radio (responde a la configuración de tema) */
+  --studio-radius: var(--radius-panel, 16px);
+  --studio-radius-control: var(--radius-control, 9px);
+
+  color: var(--studio-text);
+  font-family: "Sekai Sans", "Google Sans Flex", "JetBrainsMono Nerd Font", sans-serif;
+  background: var(--studio-canvas);
+}
+
+/* Foco visible con el acento del preset activo */
+#view-docs :focus-visible,
+#view-supervisor :focus-visible,
+#view-fairy :focus-visible {
+  outline: 2px solid var(--studio-accent);
+  outline-offset: 2px;
+}
+
+/* Texto ≥16px en campos de entrada (evita el zoom de iOS y mejora legibilidad) */
+#view-docs :is(input, select, textarea),
+#view-supervisor :is(input, select, textarea),
+#view-fairy :is(input, select, textarea) {
+  font-size: 16px;
+}
+
+/* Objetivos táctiles de 44 px en controles primarios de las tres vistas */
+#view-docs :is(.btn, .slot-chip, summary),
+#view-supervisor :is(.btn, .subtab-btn, summary),
+#view-fairy :is(.btn, .fairy-chip, .fairy-toggle, summary) {
+  min-height: 44px;
+}
+
+/* --------------------------------------------------------------------------
+   2. Controles compartidos (superficie, acento, borde)
+   -------------------------------------------------------------------------- */
+#view-docs .btn,
+#view-supervisor .btn,
+#view-fairy .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 0 14px;
+  border: 1px solid var(--studio-line);
+  border-radius: var(--studio-radius-control);
+  background: var(--studio-control);
+  color: var(--studio-text);
+  font: 600 14px/1.3 "Sekai Sans", "Google Sans Flex", sans-serif;
+  cursor: pointer;
+}
+
+#view-docs .btn:hover,
+#view-supervisor .btn:hover,
+#view-fairy .btn:hover {
+  background: var(--studio-surface-2);
+  border-color: var(--studio-line-strong);
+}
+
+#view-docs .btn-ghost,
+#view-supervisor .btn-ghost,
+#view-fairy .btn-ghost {
+  background: transparent;
+  border-color: var(--studio-line);
+  color: var(--studio-muted);
+}
+
+#view-docs .btn-ghost:hover,
+#view-supervisor .btn-ghost:hover,
+#view-fairy .btn-ghost:hover {
+  color: var(--studio-text);
+  background: var(--studio-hover);
+}
+
+#view-docs .btn-primary,
+#view-supervisor .btn-primary,
+#view-fairy .btn-primary {
+  background: var(--studio-accent);
+  border-color: var(--studio-accent);
+  color: var(--studio-accent-ink);
+  font-weight: 700;
+}
+
+#view-docs .btn-primary:hover,
+#view-supervisor .btn-primary:hover,
+#view-fairy .btn-primary:hover {
+  background: var(--studio-accent-strong);
+  border-color: var(--studio-accent-strong);
+}
+
+#view-docs .field-label,
+#view-supervisor .field-label,
+#view-fairy .field-label {
+  font-size: 13px;
+  color: var(--studio-muted);
+  font-weight: 500;
+}
+
+#view-docs :is(.field-input, .field-select, .field-textarea),
+#view-supervisor :is(.field-input, .field-select, .field-textarea),
+#view-fairy :is(.field-input, .field-select, .field-textarea) {
+  width: 100%;
+  min-height: 44px;
+  background: var(--studio-inset);
+  border: 1px solid var(--studio-line);
+  border-radius: var(--studio-radius-control);
+  color: var(--studio-text);
+  padding: 9px 12px;
+}
+
+#view-docs :is(.field-input, .field-select, .field-textarea)::placeholder,
+#view-supervisor :is(.field-input, .field-select, .field-textarea)::placeholder,
+#view-fairy :is(.field-input, .field-select, .field-textarea)::placeholder {
+  color: var(--studio-faint);
+}
+
+#view-docs :is(.field-input, .field-select, .field-textarea):focus,
+#view-supervisor :is(.field-input, .field-select, .field-textarea):focus,
+#view-fairy :is(.field-input, .field-select, .field-textarea):focus {
+  border-color: var(--studio-accent);
+}
+
+/* Paneles y títulos */
+#view-docs .panel-box,
+#view-supervisor .panel-box,
+#view-fairy .fairy-card {
+  background: var(--studio-surface);
+  border: 1px solid var(--studio-line);
+  border-radius: var(--studio-radius);
+  color: var(--studio-text);
+}
+
+#view-docs .panel-title,
+#view-supervisor .panel-title,
+#view-fairy .fairy-card h3 {
+  color: var(--studio-text);
+  font-family: "Sekai Sans", "Google Sans Flex", sans-serif;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+}
+
+/* Bloque de código / consola: scroll interno confinado, sin scroll de página */
+#view-docs .code-block,
+#view-supervisor .code-block,
+#view-fairy :is(.fairy-creation pre) {
+  font-family: var(--font-mono, "JetBrainsMono Nerd Font", monospace);
+  background: var(--studio-inset);
+  border: 1px solid var(--studio-line-soft);
+  border-radius: var(--studio-radius-control);
+  color: var(--studio-text);
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+/* --------------------------------------------------------------------------
+   3. #view-docs — Memoria
+   -------------------------------------------------------------------------- */
+/* Dos columnas en escritorio: editor principal + rail de conocimiento */
+#view-docs.is-visible {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 360px);
+  gap: 16px;
+  align-items: start;
+}
+
+#view-docs .panel-box {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px;
+  min-width: 0;
+}
+
+/* Anula el aspecto "crema" de los paneles de memoria/identidad/temas */
+#view-docs .cream-panel,
+#view-supervisor .cream-panel {
+  background: var(--studio-surface);
+  color: var(--studio-text);
+  border-color: var(--studio-line);
+}
+
+#view-docs .panel-head-row {
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+/* Pestañas de documentos (chips) */
+#view-docs .slot-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 13px;
+  border: 1px solid var(--studio-line);
+  border-radius: 999px;
+  background: var(--studio-inset);
+  color: var(--studio-muted);
+  font-size: 13.5px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+#view-docs .slot-chip:hover {
+  color: var(--studio-text);
+  background: var(--studio-hover);
+}
+
+#view-docs .slot-chip.is-selected {
+  background: var(--studio-active);
+  border-color: var(--studio-accent);
+  color: var(--studio-text);
+  font-weight: 650;
+}
+
+/* Toggle "Compartir memoria" */
+#view-docs .toggle-row {
+  gap: 10px;
+  padding: 10px 14px;
+  background: var(--studio-inset);
+  border: 1px solid var(--studio-line);
+  border-radius: var(--studio-radius-control);
+  color: var(--studio-text);
+  font-size: 14px;
+}
+
+#view-docs .toggle-row input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--studio-accent);
+}
+
+/* Editor de documento */
+#view-docs #docEditor {
+  width: 100%;
+  min-height: 320px;
+  resize: vertical;
+  background: var(--studio-inset);
+  border: 1px solid var(--studio-line);
+  border-radius: var(--studio-radius-control);
+  color: var(--studio-text);
+  font-family: var(--font-mono, "JetBrainsMono Nerd Font", monospace);
+  font-size: 16px;
+  line-height: 1.6;
+  padding: 14px;
+}
+
+#view-docs .panel-actions-between {
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+#view-docs .quiet-meta,
+#view-docs .quiet-count {
+  color: var(--studio-muted);
+  font-size: 12.5px;
+}
+
+/* Rail "Cerebro de Fairy" */
+#view-docs .fairy-brain-rail {
+  gap: 12px;
+  padding: 16px;
+}
+
+#view-docs .fairy-brain-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+#view-docs .fairy-brain-sub {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--studio-muted);
+}
+
+#view-docs .fairy-brain-sub code {
+  font-family: var(--font-mono, "JetBrainsMono Nerd Font", monospace);
+  color: var(--studio-accent);
+  background: transparent;
+}
+
+/* Caja "Investigar tema" */
+#view-docs .fairy-learn-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  background: var(--studio-inset);
+  border: 1px solid var(--studio-line-soft);
+  border-radius: var(--studio-radius-control);
+}
+
+#view-docs .fairy-learn-row {
+  display: flex;
+  gap: 8px;
+}
+
+#view-docs .fairy-learn-row .field-input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Biblioteca local */
+#view-docs .library-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--studio-line-soft);
+}
+
+#view-docs .library-doc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 168px;
+  overflow-y: auto;
+}
+
+#view-docs .library-doc-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--studio-radius-control);
+  background: var(--studio-inset);
+  border: 1px solid var(--studio-line-soft);
+}
+
+#view-docs .library-doc-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+#view-docs .library-doc-name {
+  color: var(--studio-text);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#view-docs .library-doc-meta {
+  color: var(--studio-faint);
+  font-size: 11.5px;
+}
+
+/* Lista de conocimientos */
+#view-docs .knowledge-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 40vh;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+#view-docs .knowledge-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 12px;
+  border-radius: var(--studio-radius-control);
+  background: var(--studio-inset);
+  border: 1px solid var(--studio-line-soft);
+}
+
+#view-docs .knowledge-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+#view-docs .knowledge-card-title {
+  color: var(--studio-text);
+  font-size: 13.5px;
+  font-weight: 650;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+#view-docs .knowledge-card-summary {
+  color: var(--studio-muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+#view-docs .knowledge-card-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--studio-faint);
+}
+
+#view-docs .knowledge-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+#view-docs .knowledge-link-chip {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--studio-control);
+  border: 1px solid var(--studio-line-soft);
+  color: var(--studio-muted);
+}
+
+#view-docs .fairy-brain-foot {
+  padding-top: 10px;
+  border-top: 1px solid var(--studio-line-soft);
+}
+
+/* --------------------------------------------------------------------------
+   4. #view-supervisor — Ajustes
+   -------------------------------------------------------------------------- */
+#view-supervisor {
+  gap: 16px;
+}
+
+/* Barra de pestañas segmentada */
+#view-supervisor .subtab-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px;
+  background: var(--studio-surface);
+  border: 1px solid var(--studio-line);
+  border-radius: 12px;
+  align-self: flex-start;
+  max-width: 100%;
+}
+
+#view-supervisor .subtab-btn {
+  padding: 0 16px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--studio-muted);
+  font-size: 14px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+#view-supervisor .subtab-btn:hover {
+  color: var(--studio-text);
+  background: var(--studio-hover);
+}
+
+#view-supervisor .subtab-btn.is-active {
+  background: var(--studio-active);
+  border-color: var(--studio-line);
+  color: var(--studio-text);
+  font-weight: 650;
+}
+
+/* Paneles internos */
+#view-supervisor .subtab-panel {
+  gap: 16px;
+}
+
+#view-supervisor .panel-box {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px;
+  min-width: 0;
+}
+
+#view-supervisor .panel-head-row {
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+#view-supervisor .panel-title {
+  font-size: 17px;
+}
+
+#view-supervisor .quiet-meta {
+  color: var(--studio-muted);
+  font-size: 12.5px;
+  margin: 4px 0 0;
+}
+
+#view-supervisor .inline-actions {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Cuadrícula de formularios (Identidad y Temas) */
+#view-supervisor .theme-studio-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 14px;
+  align-items: end;
+}
+
+#view-supervisor .field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* Entradas de color y rango del Estudio de Temas */
+#view-supervisor .color-input {
+  height: 48px;
+  padding: 4px;
+  cursor: pointer;
+  background: var(--studio-inset);
+  border: 1px solid var(--studio-line);
+  border-radius: var(--studio-radius-control);
+}
+
+#view-supervisor input[type="range"] {
+  width: 100%;
+  height: 44px;
+  accent-color: var(--studio-accent);
+  cursor: pointer;
+}
+
+/* Renombrado de unidades (Identidad) */
+#view-supervisor .identity-units-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+#view-supervisor .identity-unit-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1.3fr) minmax(0, 0.9fr) minmax(0, 1.1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 12px;
+  border-radius: var(--studio-radius-control);
+  background: var(--studio-inset);
+  border: 1px solid var(--studio-line-soft);
+}
+
+#view-supervisor .identity-unit-row strong {
+  color: var(--studio-muted);
+  font-weight: 650;
+}
+
+/* Puente Supervisor (MCP) y Referencia CLI */
+#view-supervisor .code-block {
+  padding: 14px 16px;
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre;
+  margin: 0;
+}
+
+#view-supervisor .bridge-key-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+#view-supervisor .bridge-key-field {
+  flex: 1;
+  min-width: 220px;
+}
+
+#view-supervisor .bridge-model-field {
+  width: 220px;
+  max-width: 100%;
+}
+
+/* Historial */
+#view-supervisor .history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+#view-supervisor .history-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--studio-radius-control);
+  background: var(--studio-inset);
+  border: 1px solid var(--studio-line-soft);
+  overflow-wrap: anywhere;
+}
+
+#view-supervisor .history-row strong {
+  color: var(--studio-text);
+  font-weight: 650;
+}
+
+#view-supervisor .history-run-meta {
+  font-size: 11px;
+  color: var(--studio-faint);
+  text-align: end;
+  white-space: nowrap;
+}
+
+#view-supervisor .status-pill {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-weight: 600;
+}
+
+#view-supervisor .status-pill.status-running { background: var(--studio-active); color: var(--studio-accent); }
+#view-supervisor .status-pill.status-done { background: var(--ok-soft); color: var(--studio-ok); }
+#view-supervisor .status-pill.status-error,
+#view-supervisor .status-pill.status-stopped { background: var(--danger-soft); color: var(--studio-danger); }
+
+/* Chat archivado (solo lectura) */
+#view-supervisor details.panel-box {
+  gap: 10px;
+}
+
+#view-supervisor details.panel-box > summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--studio-text);
+  font-weight: 650;
+}
+
+#view-supervisor details.panel-box > summary::-webkit-details-marker {
+  display: none;
+}
+
+#view-supervisor details.panel-box > summary::after {
+  content: "▾";
+  color: var(--studio-muted);
+}
+
+#view-supervisor details.panel-box[open] > summary::after {
+  content: "▴";
+}
+
+#view-supervisor #chatArchive details {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--studio-line-soft);
+}
+
+#view-supervisor #chatArchive details:last-child {
+  border-bottom: 0;
+}
+
+#view-supervisor #chatArchive summary {
+  color: var(--studio-muted);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+#view-supervisor #chatArchive .log-line {
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--studio-text);
+  margin-top: 6px;
+}
+
+/* --------------------------------------------------------------------------
+   5. #view-fairy — Rincón de Fairy
+   -------------------------------------------------------------------------- */
+#view-fairy {
+  gap: 16px;
+  max-width: 1440px;
+  margin: 0 auto;
+}
+
+/* Intro */
+#view-fairy .fairy-intro {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+#view-fairy .fairy-eyebrow {
+  color: var(--studio-accent);
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  font-weight: 650;
+}
+
+#view-fairy .fairy-intro h2 {
+  margin: 6px 0;
+  font-size: clamp(22px, 3vw, 32px);
+  font-weight: 550;
+  letter-spacing: -0.03em;
+  color: var(--studio-text);
+  overflow-wrap: anywhere;
+}
+
+#view-fairy .fairy-intro p {
+  margin: 0;
+  color: var(--studio-muted);
+  font-size: 14px;
+  max-width: 56ch;
+}
+
+#view-fairy #fairyError {
+  color: var(--studio-danger);
+  font-size: 13.5px;
+}
+
+/* Tarjetas */
+#view-fairy .fairy-card {
+  min-width: 0;
+  padding: 20px;
+  border-radius: 12px;
+}
+
+#view-fairy .fairy-card h3 {
+  margin: 0 0 12px;
+  font-size: 15.5px;
+}
+
+#view-fairy .fairy-card h4 {
+  color: var(--studio-accent);
+  font-size: 11px;
+  margin: 18px 0 8px;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  font-weight: 650;
+}
+
+#view-fairy .fairy-muted {
+  color: var(--studio-muted);
+  font-size: 12.5px;
+}
+
+#view-fairy .fairy-item {
+  margin: 8px 0;
+  overflow-wrap: anywhere;
+  color: var(--studio-text);
+}
+
+#view-fairy .fairy-empty {
+  min-height: 160px;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  color: var(--studio-muted);
+}
+
+#view-fairy a {
+  color: var(--studio-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+}
+
+/* Equipo de Fairy (#fairyOps) */
+#view-fairy #fairyOps {
+  margin-bottom: 8px;
+  background: linear-gradient(115deg, var(--studio-active), transparent 56%), var(--studio-surface);
+}
+
+#view-fairy #fairyOps header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+#view-fairy #fairyOps h3 {
+  margin: 0;
+  font-size: 19px;
+}
+
+#view-fairy #fairyOps p {
+  margin: 4px 0 0;
+  color: var(--studio-muted);
+  font-size: 13px;
+}
+
+#view-fairy #fairyRoster {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  gap: 10px;
+  padding: 16px 0 !important;
+  margin: 0;
+  list-style: none;
+}
+
+#view-fairy #fairyRoster li {
+  display: grid;
+  gap: 7px;
+  padding: 14px;
+  min-width: 0;
+  border: 1px solid var(--studio-line-soft);
+  border-radius: var(--studio-radius-control);
+  background: var(--studio-inset);
+}
+
+#view-fairy #fairyRoster li > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+#view-fairy #fairyRoster strong {
+  color: var(--studio-text);
+  font-weight: 650;
+}
+
+#view-fairy #fairyRoster li > div span {
+  font-size: 12px;
+  color: var(--studio-accent);
+}
+
+#view-fairy #fairyRoster small {
+  font-size: 12.5px;
+  color: var(--studio-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+#view-fairy #fairyRoster li > span {
+  font-size: 12px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--studio-muted);
+}
+
+#view-fairy #fairyRoster progress,
+#view-fairy progress {
+  width: 100%;
+  max-width: 100%;
+  height: 8px;
+  accent-color: var(--studio-accent);
+}
+
+#view-fairy #fairyOperationNote {
+  color: var(--studio-faint);
+  font-size: 12.5px;
+}
+
+#view-fairy #fairyMissions {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+#view-fairy #fairyMissions li {
+  display: flex;
+  align-items: center;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+  padding: 10px 0;
+  border-top: 1px solid var(--studio-line-soft);
+  overflow-wrap: anywhere;
+  color: var(--studio-muted);
+}
+
+#view-fairy #fairyMissions code {
+  font-family: var(--font-mono, "JetBrainsMono Nerd Font", monospace);
+  color: var(--studio-accent);
+}
+
+#view-fairy #fairyMissions strong {
+  color: var(--studio-text);
+  font-weight: 600;
+}
+
+#view-fairy #fairyMissions strong:last-child {
+  margin-left: auto;
+  color: var(--studio-accent);
+}
+
+/* Estudio creativo */
+#view-fairy .fairy-studio {
+  margin-bottom: 8px;
+}
+
+#view-fairy .fairy-studio h2 {
+  font-size: 20px;
+  font-weight: 550;
+  margin: 0 0 14px;
+  color: var(--studio-text);
+}
+
+#view-fairy .fairy-studio-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+#view-fairy .fairy-studio aside h3:not(:first-child) {
+  margin-top: 22px;
+}
+
+#view-fairy .fairy-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+#view-fairy .fairy-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 16px;
+  border: 1px solid var(--studio-line);
+  border-radius: 999px;
+  background: var(--studio-surface);
+  color: var(--studio-muted);
+  font-size: 13.5px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+#view-fairy .fairy-chip:hover {
+  color: var(--studio-text);
+  background: var(--studio-hover);
+}
+
+#view-fairy .fairy-chip.is-active {
+  background: var(--studio-active);
+  border-color: var(--studio-accent);
+  color: var(--studio-text);
+  font-weight: 650;
+}
+
+#view-fairy .fairy-post {
+  background: var(--studio-inset);
+  border: 1px solid var(--studio-line-soft);
+  border-radius: var(--studio-radius-control);
+  padding: 16px;
+  margin-bottom: 10px;
+  min-width: 0;
+}
+
+#view-fairy .fairy-post-meta {
+  color: var(--studio-faint);
+  font-size: 12px;
+}
+
+#view-fairy .fairy-post-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--studio-text);
+  margin: 8px 0;
+}
+
+#view-fairy .fairy-comments {
+  font-size: 13px;
+  padding-left: 12px;
+  border-left: 2px solid var(--studio-line);
+  color: var(--studio-muted);
+}
+
+#view-fairy .fairy-reply {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+#view-fairy .fairy-reply input {
+  min-width: 0;
+  flex: 1;
+  min-height: 44px;
+  background: var(--studio-inset-2);
+  color: var(--studio-text);
+  border: 1px solid var(--studio-line);
+  border-radius: var(--studio-radius-control);
+  padding: 8px 12px;
+}
+
+#view-fairy .fairy-reply button {
+  min-height: 44px;
+  color: var(--studio-accent-ink);
+  background: var(--studio-accent);
+  border: 0;
+  border-radius: var(--studio-radius-control);
+  padding: 0 16px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* Piezas creativas */
+#view-fairy .fairy-creation {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--studio-line-soft);
+}
+
+#view-fairy .fairy-creation summary {
+  cursor: pointer;
+  color: var(--studio-text);
+  font-weight: 550;
+}
+
+#view-fairy .fairy-creation summary span {
+  color: var(--studio-faint);
+  font-size: 12px;
+}
+
+#view-fairy .fairy-creation pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 13px/1.55 var(--font-mono, "JetBrainsMono Nerd Font", monospace);
+  padding: 10px 12px;
+}
+
+/* Cuadrícula de tarjetas inferior */
+#view-fairy .fairy-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+/* Grafo de conceptos */
+#view-fairy .fairy-graph {
+  width: 100%;
+  min-height: 220px;
+  overflow: visible;
+}
+
+#view-fairy .fairy-graph line {
+  stroke: var(--studio-line-strong);
+  opacity: 0.6;
+}
+
+#view-fairy .fairy-graph circle {
+  fill: var(--studio-accent);
+}
+
+#view-fairy .fairy-graph text {
+  fill: var(--studio-text);
+  font-size: 10px;
+}
+
+#view-fairy .fairy-graph g:focus circle,
+#view-fairy .fairy-graph g:hover circle {
+  fill: var(--studio-text);
+  stroke: var(--studio-accent);
+  stroke-width: 4;
+}
+
+/* Interruptores Watch-Along / Enviar voz */
+#view-fairy .fairy-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--studio-line-soft);
+  color: var(--studio-text);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+#view-fairy .fairy-toggle input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--studio-accent);
+}
+
+/* --------------------------------------------------------------------------
+   6. Responsive — móvil primero (320 × 568), una columna
+   -------------------------------------------------------------------------- */
+@media (max-width: 900px) {
+  #view-docs.is-visible {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #view-fairy .fairy-studio-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  #view-docs .panel-box,
+  #view-supervisor .panel-box,
+  #view-fairy .fairy-card {
+    padding: 14px;
+    border-radius: var(--studio-radius);
+  }
+
+  #view-docs .panel-head-row,
+  #view-supervisor .panel-head-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  #view-docs #docTabs,
+  #view-supervisor .inline-actions {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  #view-supervisor .subtab-bar {
+    align-self: stretch;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  #view-supervisor .subtab-btn {
+    padding: 0 10px;
+    font-size: 13px;
+  }
+
+  #view-supervisor .history-row {
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  #view-supervisor .history-run-meta {
+    text-align: start;
+    white-space: normal;
+  }
+
+  #view-supervisor .identity-unit-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: end;
+  }
+
+  #view-supervisor .identity-unit-row > :first-child,
+  #view-supervisor .identity-unit-row > :last-child {
+    grid-column: span 1;
+  }
+
+  #view-supervisor .bridge-key-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  #view-supervisor .bridge-key-field,
+  #view-supervisor .bridge-model-field {
+    width: 100%;
+    min-width: 0;
+  }
+
+  #view-fairy .fairy-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #view-fairy .fairy-intro {
+    flex-direction: column;
+  }
+
+  #view-fairy #fairyRoster {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  #view-fairy #fairyRoster li {
+    padding: 10px;
+  }
+
+  #view-fairy .fairy-reply {
+    flex-direction: column;
+  }
+
+  #view-docs .knowledge-list {
+    max-height: none;
+  }
+}
+
+@media (max-width: 420px) {
+  #view-fairy #fairyRoster {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #view-docs .fairy-learn-row {
+    flex-direction: column;
+  }
+
+  #view-supervisor .identity-unit-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

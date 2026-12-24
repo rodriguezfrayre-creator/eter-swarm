@@ -1,0 +1,321 @@
+/* ==========================================================================
+   .eter Swarm — Chat del Astra · Leader (UNIT-07)
+   conversation.css · Estilizado aislado del feed de chat.
+   Todos los selectores quedan confinados a #view-chat #chatFeed.
+   Paleta: texto marfil sobre verde petróleo muy oscuro (#122724).
+   Tipografía: Google Sans Flex (registrada como "Sekai Sans").
+   ========================================================================== */
+
+/* --- Lienzo del feed ----------------------------------------------------- */
+#view-chat #chatFeed {
+  background: #122724;
+  color: #efe9da;
+  border-color: rgba(143, 214, 190, 0.22);
+  font-family: "Sekai Sans", "Google Sans Flex", "JetBrainsMono Nerd Font", sans-serif;
+}
+
+/* --- Mensajes base (abiertos, sin tarjeta) ------------------------------- */
+#view-chat #chatFeed .chat-bubble {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-self: stretch;
+  max-width: 100%;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  color: #efe9da;
+}
+
+/* Mensajes del líder: abiertos, sin tarjeta, a lo ancho del feed */
+#view-chat #chatFeed .chat-bubble.is-supervisor {
+  align-self: flex-start;
+  max-width: 100%;
+  background: transparent;
+  border: none;
+  padding: 0;
+}
+
+/* Mensajes del usuario: verde profundo, alineados a la derecha */
+#view-chat #chatFeed .chat-bubble.is-user {
+  align-self: flex-end;
+  max-width: min(720px, 90%);
+  padding: 14px 18px;
+  background: #1d3a33;
+  border: 1px solid rgba(143, 214, 190, 0.24);
+  border-radius: 18px 18px 6px 18px;
+}
+
+/* --- Metadatos, nombre y horas ------------------------------------------ */
+#view-chat #chatFeed .chat-bubble-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: #8fd6be; /* verde claro: horas y metadatos */
+}
+
+#view-chat #chatFeed .chat-bubble-meta strong {
+  color: #efe9da !important; /* nombre en marfil, por encima del estilo inline */
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+#view-chat #chatFeed .chat-bubble-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  color: #8fd6be;
+}
+
+#view-chat #chatFeed .chat-bubble-actions > span {
+  color: #8fd6be;
+  white-space: nowrap;
+}
+
+/* --- Cuerpo del mensaje -------------------------------------------------- */
+#view-chat #chatFeed .chat-bubble-body {
+  font-size: 14px;
+  line-height: 1.66;
+  color: #efe9da;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+#view-chat #chatFeed .chat-bubble-body p {
+  margin: 0 0 8px 0;
+  color: #efe9da;
+}
+
+#view-chat #chatFeed .chat-bubble-body p:last-child {
+  margin-bottom: 0;
+}
+
+#view-chat #chatFeed .chat-bubble-body ul,
+#view-chat #chatFeed .chat-bubble-body ol {
+  margin: 6px 0 8px 0;
+  padding-left: 20px;
+  color: #efe9da;
+}
+
+#view-chat #chatFeed .chat-bubble-body li {
+  margin-bottom: 4px;
+  color: #efe9da;
+}
+
+#view-chat #chatFeed .chat-bubble-body strong {
+  color: #efe9da;
+}
+
+#view-chat #chatFeed .chat-bubble-body em {
+  color: #e8e2d2;
+}
+
+#view-chat #chatFeed .chat-bubble-body a {
+  color: #7fd4b0;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+}
+
+#view-chat #chatFeed .live-plain {
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+/* --- Código (inline y bloques; el scroll horizontal queda aquí) ---------- */
+#view-chat #chatFeed .chat-bubble-body code {
+  font-family: var(--font-mono, "JetBrainsMono Nerd Font", "JetBrains Mono", monospace);
+  font-size: 12.5px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: #0c1f1b;
+  color: #c9eadb;
+  border: 1px solid rgba(143, 214, 190, 0.16);
+}
+
+#view-chat #chatFeed .chat-bubble-body pre {
+  margin: 8px 0;
+  padding: 12px 14px;
+  border-radius: 9px;
+  background: #0c1f1b;
+  border: 1px solid rgba(143, 214, 190, 0.18);
+  overflow-x: auto;
+  max-width: 100%;
+  white-space: pre;
+}
+
+#view-chat #chatFeed .chat-bubble-body pre code {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: #c9eadb;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre;
+}
+
+/* --- Tablas (scroll horizontal confinado al propio <table>) -------------- */
+#view-chat #chatFeed .chat-bubble-body table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 8px 0;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  color: #efe9da;
+}
+
+#view-chat #chatFeed .chat-bubble-body th,
+#view-chat #chatFeed .chat-bubble-body td {
+  padding: 6px 10px;
+  border: 1px solid rgba(143, 214, 190, 0.22);
+  text-align: left;
+  vertical-align: top;
+  white-space: nowrap;
+}
+
+#view-chat #chatFeed .chat-bubble-body th {
+  background: #0c1f1b;
+  color: #8fd6be;
+  font-weight: 600;
+}
+
+#view-chat #chatFeed .chat-bubble-body td {
+  background: rgba(12, 31, 27, 0.5);
+}
+
+/* --- Estados de tareas (píldoras de estado) ------------------------------ */
+#view-chat #chatFeed .status-pill {
+  font-size: 10px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-weight: 600;
+  white-space: nowrap;
+  background: rgba(143, 214, 190, 0.14);
+  border: 1px solid rgba(143, 214, 190, 0.22);
+  color: #8fd6be;
+}
+
+#view-chat #chatFeed .status-pill.status-idle {
+  background: rgba(239, 233, 218, 0.08);
+  border-color: rgba(239, 233, 218, 0.14);
+  color: #b9c4b4;
+}
+
+#view-chat #chatFeed .status-pill.status-running {
+  background: rgba(143, 214, 190, 0.16);
+  border-color: rgba(143, 214, 190, 0.3);
+  color: #8fd6be;
+}
+
+#view-chat #chatFeed .status-pill.status-done {
+  background: rgba(112, 221, 178, 0.16);
+  border-color: rgba(112, 221, 178, 0.3);
+  color: #a8e6cf;
+}
+
+#view-chat #chatFeed .status-pill.status-error,
+#view-chat #chatFeed .status-pill.status-stopped {
+  background: rgba(245, 138, 159, 0.16);
+  border-color: rgba(245, 138, 159, 0.3);
+  color: #f5a9b8;
+}
+
+/* --- Adjuntos, fuentes e imágenes ---------------------------------------- */
+#view-chat #chatFeed .chat-sources-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(143, 214, 190, 0.16);
+}
+
+#view-chat #chatFeed .chat-source-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(12, 31, 27, 0.7);
+  border: 1px solid rgba(143, 214, 190, 0.2);
+  color: #a8e6cf;
+  font-size: 11px;
+  text-decoration: none;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+
+#view-chat #chatFeed .chat-source-link:hover {
+  border-color: #7fd4b0;
+  color: #efe9da;
+}
+
+#view-chat #chatFeed .chat-bubble-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+#view-chat #chatFeed .chat-bubble-img {
+  max-width: 100%;
+  height: auto;
+  max-height: 320px;
+  border-radius: 9px;
+  border: 1px solid rgba(143, 214, 190, 0.22);
+}
+
+/* --- Botones del feed (guardar, fijar, mostrar, copiar) ------------------- */
+#view-chat #chatFeed .btn {
+  border-color: rgba(143, 214, 190, 0.24);
+  color: #a8e6cf;
+  background: rgba(12, 31, 27, 0.6);
+}
+
+#view-chat #chatFeed .btn:hover {
+  border-color: #7fd4b0;
+  color: #efe9da;
+}
+
+/* --- Estado vacío --------------------------------------------------------- */
+#view-chat #chatFeed .chat-empty-state {
+  color: #b9c4b4;
+}
+
+#view-chat #chatFeed .chat-empty-title {
+  color: #efe9da;
+  font-family: "Sekai Sans", "Google Sans Flex", sans-serif;
+}
+
+/* --- Ajuste desde 320 px -------------------------------------------------- */
+@media (max-width: 480px) {
+  #view-chat #chatFeed {
+    padding: 12px;
+    gap: 12px;
+  }
+
+  #view-chat #chatFeed .chat-bubble.is-user {
+    max-width: 94%;
+    padding: 12px 14px;
+  }
+
+  #view-chat #chatFeed .chat-bubble-meta {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  #view-chat #chatFeed .chat-bubble-meta strong {
+    max-width: 100%;
+  }
+}

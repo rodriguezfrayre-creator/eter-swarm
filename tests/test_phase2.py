@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 import db
@@ -56,15 +57,15 @@ def test_docs_memory_read_write_and_context_injection(tmp_path: Path, monkeypatc
 
 
 def test_mcp_server_tools_list_handshake() -> None:
-    mcp_py = Path("/home/eter/.gemini/antigravity/scratch/eter-swarm/mcp_server.py")
-    py = Path("/home/eter/.gemini/antigravity/scratch/eter-swarm/.venv/bin/python")
+    mcp_py = Path(__file__).resolve().parents[1] / "mcp_server.py"
     reqs = (
         json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}) + "\n"
         + json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}) + "\n"
     )
-    res = subprocess.run([str(py), str(mcp_py)], input=reqs, capture_output=True, text=True, timeout=5)
-    assert res.returncode == 0
+    res = subprocess.run([sys.executable, str(mcp_py)], check=False, input=reqs, capture_output=True, text=True, timeout=5)
+    assert res.returncode == 0, res.stderr
     lines = [json.loads(ln) for ln in res.stdout.splitlines() if ln.strip()]
     assert lines[0]["result"]["serverInfo"]["name"] == "eter-swarm-mcp"
     tool_names = {t["name"] for t in lines[1]["result"]["tools"]}
-    assert {"swarm_status", "swarm_dispatch", "swarm_pipeline", "swarm_diff", "swarm_read_docs", "swarm_write_doc", "swarm_run_dag"} <= tool_names
+    assert {"swarm_status", "swarm_diff", "swarm_read_docs", "swarm_write_doc"} <= tool_names
+    assert not {"swarm_dispatch", "swarm_pipeline", "swarm_run_dag"} & tool_names
