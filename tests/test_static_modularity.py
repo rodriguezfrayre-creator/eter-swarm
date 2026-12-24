@@ -11,7 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 STATIC = ROOT / "static"
-MAX_LINES = 400
+MAX_LINES = 500
 # Orquestador heredado y módulos de fases previas: no se amplían en esta tarea.
 LEGACY_ALLOWLIST = {
     "app.js", "index.html", "styles.css", "themes.css", "sections.css",

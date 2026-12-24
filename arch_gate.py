@@ -11,16 +11,19 @@ from typing import Any
 
 import worker_tools
 
-MAX_LINES = 400
+MAX_LINES = 500
 MAX_AGENTS_MD_CHARS = 8000
 ARCH_GUARD_ENV = "ETER_ARCH_GATE_ACTIVE"
 
 GLOBAL_MODULARITY_MARKER = "Regla de modularidad:"
 GLOBAL_MODULARITY_RULE = (
-    "Regla de modularidad: Prohibido concentrar UI, estado, lógica de negocio, rutas/servicios y "
-    "configuración en un solo archivo. Separa cada responsabilidad en su propio módulo y mantén "
-    "los archivos de código fuente debajo de 400 líneas (si un archivo va a cruzar ese límite, "
-    "extrae un módulo antes de añadir lógica)."
+    "Regla de modularidad: Separa cada módulo por responsabilidad real (UI, estado, lógica de negocio, "
+    "rutas/servicios, configuración) con tope duro de 500 líneas por archivo de código fuente "
+    "(zona sana: 100–400 líneas; si un archivo cohesivo mide 400–499 líneas, no lo partas sin una "
+    "sub-responsabilidad real). Prohibida la fragmentación artificial: no crees micro-parches CSS/JS "
+    "de 10–30 líneas, recortes parte1/parte2 del mismo flujo ni wrappers sin aislamiento real; un "
+    "archivo corto (40–90 líneas) solo es válido si cubre una responsabilidad completa (router, estado, "
+    "WebSocket o fachada)."
 )
 
 CODE_EXTENSIONS = frozenset({

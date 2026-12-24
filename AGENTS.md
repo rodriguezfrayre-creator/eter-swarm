@@ -1,7 +1,7 @@
 # Reglas de Arquitectura (.eter Swarm)
 
-1. **Límite estricto de tamaño:** Ningún archivo `.py` nuevo o modificado puede superar las **400 líneas** (objetivo sano: 150–350). Si una tarea va a cruzar ese límite, extrae un módulo nuevo antes de agregar lógica.
-2. **Modularidad general:** Prohibido concentrar UI, estado, lógica de negocio, rutas/servicios y configuración en un solo archivo. Separa cada responsabilidad en su propio módulo.
+1. **Separación por responsabilidad real (sin micro-archivos artificiales):** Ningún archivo `.py` nuevo o modificado puede superar el **tope duro de 500 líneas** (zona sana orientativa: 100–400 L). Si un archivo cohesivo está entre 400 y 499 L, **no** lo partas artificialmente si no existe una sub-responsabilidad real; tampoco hay mínimo de líneas (un router, estado compartido, WebSocket o fachada de 40–90 L está bien si tiene una responsabilidad clara y completa).
+2. **Modularidad general (cero fragmentación artificial):** Prohibido concentrar UI, estado, lógica de negocio, rutas/servicios y configuración en un solo archivo, y prohibido crear micro-parches CSS/JS de 10–30 L, recortes `parte1`/`parte2` del mismo flujo o wrappers inútiles de 1–2 funciones sin aislamiento real.
 3. **Orden de capas (prohibido importar hacia arriba):**
    - **Capa 0:** `config.py`, `models.py` (sin imports internos de la app)
    - **Capa 1:** `state.py` (estado compartido; nunca importa `server.py` ni `routers/`)

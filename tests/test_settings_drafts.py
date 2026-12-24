@@ -29,7 +29,7 @@ def test_page_resources_are_served_without_cache():
     client = TestClient(server.app)
     page = client.get("/").text
     urls = re.findall(r'(?:src|href)="(/static/[^"]+\.(?:js|css)[^"]*)"', page)
-    for name in ("identity.js", "theme-studio.js", "gemini-bridge.js", "settings-forms.css"):
+    for name in ("identity.js", "theme-studio.js", "gemini-bridge.js", "form-controls.css"):
         assert any(f"/{name}?" in url for url in urls), name
     for url in urls:
         reply = client.get(url)

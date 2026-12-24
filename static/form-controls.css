@@ -1,4 +1,20 @@
-/* Controls of the form surfaces declared in ui-tokens.css. */
+/* --- Formularios de ajustes --- */
+/* Status and actions of the settings forms that keep drafts. */
+#view-supervisor .form-status {
+  margin: 0;
+  color: var(--ui-muted);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+#view-supervisor .form-status:empty { display: none; }
+#view-supervisor .identity-row-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+#view-supervisor .identity-row-actions .btn { min-height: 44px; }
+#view-supervisor .identity-unit-row strong { font-size: 12px; }
+#view-supervisor .identity-unit-row > .form-status { grid-column: 1 / -1; }
+#view-supervisor :is(.bridge-key-row, .theme-studio-grid) + .form-status { margin-top: 10px; }
+
+/* Controls of the form surfaces declared in design-tokens.css. */
 :is(#accountDialog, #subtab-settings-identity, #subtab-settings-themes, #subtab-settings-bridge)
   :is(.panel-title, .field-label, strong, h3) { color: var(--ui-ink); }
 :is(#accountDialog, #view-supervisor #subtab-settings-identity, #view-supervisor #subtab-settings-themes, #view-supervisor #subtab-settings-bridge)
@@ -42,3 +58,28 @@
 #subtab-settings-bridge .code-block { background: var(--ui-field); color: var(--ui-ink); border-color: var(--ui-border); }
 #view-supervisor #settingsBack { background: var(--ui-surface); color: var(--ui-ink); border-color: var(--ui-border); }
 #view-supervisor #settingsBack:hover { background: var(--ui-hover); }
+
+/* --- Controles de acción --- */
+[data-action-busy] {
+  cursor: progress !important;
+  outline: 2px dashed currentColor;
+  outline-offset: 2px;
+}
+button[data-action-busy]::after {
+  content: "…";
+  display: inline-block;
+  font-weight: 700;
+}
+body #toast {
+  max-width: min(30rem, calc(100vw - 40px));
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  background: var(--ui-toast);
+  color: var(--ui-toast-ink);
+  font-size: 0.9rem;
+  line-height: 1.45;
+  z-index: 10000;
+}
+@media (prefers-reduced-motion: reduce) {
+  body #toast { transition: none; }
+}

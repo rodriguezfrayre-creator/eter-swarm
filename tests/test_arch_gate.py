@@ -22,7 +22,8 @@ def _init_repo(repo: Path) -> None:
 def test_external_workspace_without_agents_md_gets_only_global_rule(tmp_path):
     injected = arch_gate.inject_modularity_rules("Base system prompt", tmp_path)
     assert arch_gate.GLOBAL_MODULARITY_MARKER in injected
-    assert "400 líneas" in injected
+    assert "500 líneas" in injected
+    assert "fragmentación artificial" in injected
     # Must NOT leak eter-swarm's own AGENTS.md or layer map
     assert "[AGENTS.md del proyecto]" not in injected
     assert "Capa 5:" not in injected
@@ -64,31 +65,31 @@ def test_quality_gates_runs_repo_test_architecture_pass_and_fail(tmp_path, monke
 def test_generic_multilang_gate_new_modular_vs_monolith_and_legacy(tmp_path):
     _init_repo(tmp_path)
     legacy = tmp_path / "legacy.js"
-    legacy.write_text("\n".join(f"const x{i} = {i};" for i in range(450)) + "\n", encoding="utf-8")
+    legacy.write_text("\n".join(f"const x{i} = {i};" for i in range(550)) + "\n", encoding="utf-8")
     _git(tmp_path, "add", "legacy.js")
     _git(tmp_path, "commit", "-m", "initial legacy")
 
-    # 1. Clean modular new file (<400 lines) passes
+    # 1. Clean cohesive new file (<=500 lines, even in 400-499 range) passes
     good_html = tmp_path / "widget.html"
-    good_html.write_text("<div>ok</div>\n" * 50, encoding="utf-8")
+    good_html.write_text("<div>ok</div>\n" * 440, encoding="utf-8")
     assert arch_gate.check_generic_modularity(tmp_path) is None
 
-    # 2. Legacy file >400 lines edited WITHOUT growing is NOT blocked
-    legacy.write_text("\n".join(f"const y{i} = {i};" for i in range(450)) + "\n", encoding="utf-8")
+    # 2. Legacy file >500 lines edited WITHOUT growing is NOT blocked
+    legacy.write_text("\n".join(f"const y{i} = {i};" for i in range(550)) + "\n", encoding="utf-8")
     assert arch_gate.check_generic_modularity(tmp_path) is None
 
-    # 3. Legacy file >400 lines that GROWS IS rejected
-    legacy.write_text("\n".join(f"const y{i} = {i};" for i in range(455)) + "\n", encoding="utf-8")
+    # 3. Legacy file >500 lines that GROWS IS rejected
+    legacy.write_text("\n".join(f"const y{i} = {i};" for i in range(555)) + "\n", encoding="utf-8")
     grown_fail = arch_gate.check_generic_modularity(tmp_path)
     assert grown_fail is not None and grown_fail["ok"] is False
-    assert "legacy.js" in grown_fail["output"] and "450" in grown_fail["output"] and "455" in grown_fail["output"]
+    assert "legacy.js" in grown_fail["output"] and "550" in grown_fail["output"] and "555" in grown_fail["output"]
 
     # Restore legacy to clean state
     _git(tmp_path, "checkout", "--", "legacy.js")
 
-    # 4. Brand-new .js or .html file >400 lines IS rejected
+    # 4. Brand-new .js or .html file >500 lines IS rejected
     big_js = tmp_path / "monolith.js"
-    big_js.write_text("\n".join(f"console.log({i});" for i in range(420)) + "\n", encoding="utf-8")
+    big_js.write_text("\n".join(f"console.log({i});" for i in range(520)) + "\n", encoding="utf-8")
     new_fail = arch_gate.check_generic_modularity(tmp_path)
     assert new_fail is not None and new_fail["ok"] is False
-    assert "monolith.js" in new_fail["output"] and "420" in new_fail["output"]
+    assert "monolith.js" in new_fail["output"] and "520" in new_fail["output"]

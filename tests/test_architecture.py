@@ -1,4 +1,4 @@
-"""Architectural guardrails: line-count ceiling (<400 L) and DAG layering (no circular server imports)."""
+"""Architectural guardrails: line-count ceiling (<=500 L) and DAG layering (no circular server imports)."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import ast
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MAX_LINES = 400
+MAX_LINES = 500
 ALLOWLIST: set[str] = set()
 
 LAYERED_MODULES = [
