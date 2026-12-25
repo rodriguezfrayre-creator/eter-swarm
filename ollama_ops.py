@@ -21,7 +21,7 @@ OLLAMA_URL = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
 GAME_MODE_STATE = Path(os.environ.get("XDG_RUNTIME_DIR", "/run/user/1000")) / "eter-modo-juego" / "state.json"
 
 # External Fairy Tools project (consumer-only integration, never a hard dependency).
-FAIRY_TOOLS_DIR = Path("/home/eter/proyectos/fairy-tools")
+FAIRY_TOOLS_DIR = Path(os.environ.get("FAIRY_TOOLS_DIR", str(Path.home() / "proyectos" / "fairy-tools")))
 
 # Native reasoning is opt-in for high effort or explicit reflective requests.
 _DEEP_ANALYSIS_HINTS = (
@@ -397,7 +397,7 @@ def resolve_specialist_unit(unit: str, slots: list[dict] | None = None) -> int:
 
 
 # --- Dynamic integration with the external `fairy_tools` package -----------------
-# If /home/eter/proyectos/fairy-tools is present and importable, we register and
+# If FAIRY_TOOLS_DIR is present and importable, we register and
 # execute its read-only tools (inspect_pdf_page, fetch_webpage, system_health,
 # find_files) alongside Fairy's local tools. A missing/broken package only disables
 # those tools; local conversation keeps working unchanged.

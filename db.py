@@ -287,7 +287,7 @@ def init_db(db_path: Path | None = None, default_cwd: str | None = None) -> None
                 (
                     DEFAULT_PROJECT_ID,
                     ".eter Swarm",
-                    default_cwd or "/home/eter/.gemini/antigravity/scratch/eter-swarm",
+                    default_cwd or str(Path(__file__).resolve().parent),
                     json.dumps(["python3 -m py_compile server.py db.py", ".venv/bin/pytest -q"]),
                     1,
                     time.time(),
